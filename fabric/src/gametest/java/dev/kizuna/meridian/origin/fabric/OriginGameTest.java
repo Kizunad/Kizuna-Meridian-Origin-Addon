@@ -63,7 +63,7 @@ public final class OriginGameTest {
                     context.assertTrue(record.getDrawRound() == 1 && record.getChosen().isEmpty()
                             && record.getOfferedList().equals(candidates) && !candidates.contains(retired),
                             "重抽没有保存新一轮候选");
-                    context.assertTrue(record.getGrantedList().contains(OriginRecords.grantKey(retired, 0)),
+                    context.assertTrue(record.getGrantedList().contains(legacyKey(retired)),
                             "重抽丢失旧授予记录");
                     second.choose(pick);
                 }
@@ -111,7 +111,7 @@ public final class OriginGameTest {
                 var bodies = new OriginBodies();
                 var body = bodies.read(first.player).orElseThrow();
                 var selected = OriginRecords.assigned(first.record(), old, 1);
-                var granted = OriginRecords.granted(selected, OriginRecords.grantKey(old, 0));
+                var granted = OriginRecords.granted(selected, legacyKey(old));
                 bodies.write(first.player, body, granted);
             }
             context.runAfterDelay(RELOG_GAP_TICKS, relog);
@@ -182,7 +182,7 @@ public final class OriginGameTest {
         OriginRecord record = fixture.record();
         context.assertTrue(record.getChosen().equals(pick) && record.getChosenAtMillis() > 0,
                 "选定没有写进记录：" + record);
-        context.assertTrue(record.getGrantedList().equals(List.of(OriginRecords.grantKey(pick, 0))),
+        context.assertTrue(record.getGrantedList().equals(List.of(giftKey(pick, 0))),
                 "一次性天赋的记账不对：" + record.getGrantedList());
         context.assertTrue(Origins.chosen(fixture.player).map(Origin::id).equals(Optional.of(origin)),
                 "查不到刚选定的出身");
@@ -266,8 +266,8 @@ public final class OriginGameTest {
     public void failedOneShotTalentIsRetriedOnTheNextJoin(GameTestHelper context) {
         // 两份一次性天赋里第一份这次发不成：只记发成的那份；下次进服补发，补上以后两份都记了账，各只发过一次。
         UUID id = UUID.randomUUID();
-        String flaky = OriginRecords.grantKey(FLAKY.toString(), 0);
-        String steady = OriginRecords.grantKey(FLAKY.toString(), 1);
+        String flaky = giftKey(FLAKY.toString(), 0);
+        String steady = giftKey(FLAKY.toString(), 1);
         var first = new OriginTestPlayer(context, id);
         await(context, WAIT_TICKS, () -> !first.offers().isEmpty(), "进服没有收到出身候选", () -> {
             try (first) {
@@ -354,9 +354,91 @@ public final class OriginGameTest {
                 context.assertTrue(!off.choose(fixture.player, Identifier.parse(offered))
                         && fixture.record().getChosen().isEmpty(), "关掉选择还接受了选定");
                 context.assertTrue(off.chosen(fixture.player).isEmpty(), "没选的玩家查到了出身");
+                context.assertTrue(!off.open(fixture.player) && fixture.offers().size() == 1,
+                        "关掉选择以后，没选的玩家还能打开候选界面");
             }
             context.succeed();
         });
+    }
+
+    @GameTest(maxTicks = TIMEOUT)
+    public void selectionSwitchedOffKeepsARetiredChoice(GameTestHelper context) {
+        // 关掉选择时没法重选：选定的出身退役了也不清掉，等重新开放选择再重抽。
+        String retired = PREFIX + "retired";
+        var fixture = new OriginTestPlayer(context, UUID.randomUUID());
+        var off = new OriginService(new OriginSettings(false /* selection */, OFFER_COUNT, Set.of()),
+                OriginFabric.definitions(), new OriginBodies());
+        await(context, WAIT_TICKS, () -> !fixture.offers().isEmpty(), "进服没有收到出身候选", () -> {
+            try (fixture) {
+                var bodies = new OriginBodies();
+                var body = bodies.read(fixture.player).orElseThrow();
+                bodies.write(fixture.player, body, OriginRecords.assigned(fixture.record(), retired, 1));
+                off.join(fixture.player);
+                off.tick(context.getLevel().getServer());
+                var saved = fixture.record();
+                context.assertTrue(saved.getChosen().equals(retired) && saved.getDrawRound() == 0,
+                        "关掉选择时退役出身被清掉了：" + saved);
+                context.assertTrue(fixture.offers().size() == 1, "关掉选择还发了候选包");
+            }
+            context.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = TIMEOUT)
+    public void legacyIndexGrantIsMigratedWithoutGrantingAgain(GameTestHelper context) {
+        // 旧存档按下标记的「学徒#0」：重进以后换成按类型的键，礼物不重发。
+        var id = UUID.randomUUID();
+        String apprentice = PREFIX + "apprentice";
+        seedOldChoice(context, id, apprentice, () -> {
+            var second = new OriginTestPlayer(context, id);
+            await(context, WAIT_TICKS, () -> OriginTestTypes.READY.get(id).size() >= 2, "未完成第二次进服", () -> {
+                try (second) {
+                    var saved = second.record();
+                    context.assertTrue(saved.getGrantedList().equals(List.of(giftKey(apprentice, 0))),
+                            "旧下标记账没有换成按类型的键：" + saved.getGrantedList());
+                    context.assertTrue(OriginTestTypes.GIFTS.get(id) == null,
+                            "迁移旧记账时又发了一次礼物：" + OriginTestTypes.GIFTS.get(id));
+                }
+                context.succeed();
+            });
+        });
+    }
+
+    @GameTest(maxTicks = TIMEOUT)
+    public void failingReadyListenerStaysInsideTheJoinStep(GameTestHelper context) {
+        // 别的附属听「出身已知」时抛异常：记日志，不冒到服务器 tick，也不每 tick 重试。
+        var fixture = new OriginTestPlayer(context, UUID.randomUUID());
+        var service = new OriginService(new OriginSettings(true /* selection */, OFFER_COUNT, Set.of()),
+                OriginFabric.definitions(), new OriginBodies());
+        UUID id = fixture.player.getUUID();
+        await(context, WAIT_TICKS, () -> OriginTestTypes.READY.containsKey(id), "进服没有通知出身已知", () -> {
+            try (fixture) {
+                int before = OriginTestTypes.READY.get(id).size();
+                OriginTestTypes.READY_FAILS.add(id);
+                service.join(fixture.player);
+                try {
+                    service.tick(context.getLevel().getServer());
+                } catch (RuntimeException escaped) {
+                    throw context.assertionException(Component.literal("监听器的异常冒到了 tick：" + escaped));
+                }
+                service.tick(context.getLevel().getServer());
+                context.assertTrue(OriginTestTypes.READY.get(id).size() == before + 1,
+                        "出身已知的通知没发或者每 tick 重发：" + OriginTestTypes.READY.get(id));
+            } finally {
+                OriginTestTypes.READY_FAILS.remove(id);
+            }
+            context.succeed();
+        });
+    }
+
+    private static String giftKey(String origin, int occurrence) {
+        // 测试出身的一次性天赋都是礼物类型；记账键是「出身#礼物类型#第几份礼物」。
+        return origin + "#" + OriginTestTypes.GIFT.id() + "#" + occurrence;
+    }
+
+    private static String legacyKey(String origin) {
+        // 旧存档按 talents 下标记账的写法。
+        return origin + "#0";
     }
 
     private static void verifyCard(GameTestHelper context, OriginCard card) {

@@ -5,8 +5,12 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginRecord;
 import dev.kizuna.meridian.protocol.pb.ActivityMessages.BodyActivity;
 import dev.kizuna.meridian.protocol.pb.BodyMessages.BodySnapshot;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /** 玩家的出身记录存在他唯一身体的 addon_progress 里，不另建玩家账本；这里只做编解码和记录上的规则。 */
@@ -14,6 +18,8 @@ public final class OriginRecords {
     public static final String PROGRESS_KEY = "meridian_origin:origin";
     public static final int SCHEMA_VERSION = 1;
     private static final char GRANT_SEPARATOR = '#';
+    private static final String INDEX = "\\d+";
+    private static final int MAX_INDEX_DIGITS = 6;
 
     private OriginRecords() {
         // 不在进程里另存一份。
@@ -68,9 +74,46 @@ public final class OriginRecords {
                 .setDrawRound(record.getDrawRound() + 1).build();
     }
 
-    public static String grantKey(String origin, int index) {
-        // 一次性天赋按「出身 + 它在 talents 里的下标」记账。
-        return origin + GRANT_SEPARATOR + index;
+    public static List<String> grantKeys(String origin, List<String> talentTypes) {
+        // 一次性天赋按「出身 + 天赋类型 + 它是这个出身里第几份同类型天赋」记账：
+        // 数据包里调换不同类型天赋的先后、或在中间插一份别的类型，已发的都还认得出来。
+        Map<String, Integer> seen = new HashMap<>();
+        List<String> keys = new ArrayList<>();
+        for (String type : talentTypes) {
+            int occurrence = seen.merge(OriginIds.require(type), 1, Integer::sum) - 1;
+            keys.add(OriginIds.require(origin) + GRANT_SEPARATOR + type + GRANT_SEPARATOR + occurrence);
+        }
+        return List.copyOf(keys);
+    }
+
+    public static OriginRecord migrated(OriginRecord record, String origin, List<String> talentTypes) {
+        // 旧记录按 talents 下标记账（「出身#下标」）。出身还在数据包里时，按现在的 talents 把下标换成新写法；
+        // 下标超出现有 talents 的留着不动，免得把认不出的已发记录丢掉。
+        List<String> keys = grantKeys(origin, talentTypes);
+        String prefix = origin + GRANT_SEPARATOR;
+        List<String> next = new ArrayList<>();
+        for (String grant : record.getGrantedList()) {
+            String rest = grant.startsWith(prefix) ? grant.substring(prefix.length()) : "";
+            int index = legacyIndex(rest);
+            if (index >= 0 && index < keys.size()) {
+                next.add(keys.get(index));
+            } else {
+                next.add(grant);
+            }
+        }
+        List<String> distinct = List.copyOf(new LinkedHashSet<>(next));
+        if (distinct.equals(record.getGrantedList())) {
+            return record;
+        }
+        return record.toBuilder().clearGranted().addAllGranted(distinct).build();
+    }
+
+    private static int legacyIndex(String rest) {
+        // 旧写法的下标；不是一串数字、或大得不像下标时为 -1。
+        if (!rest.matches(INDEX) || rest.length() > MAX_INDEX_DIGITS) {
+            return -1;
+        }
+        return Integer.parseInt(rest);
     }
 
     public static OriginRecord granted(OriginRecord record, String grantKey) {
@@ -93,11 +136,17 @@ public final class OriginRecords {
             throw OriginErrors.invalid(OriginErrors.RECORD_CONTENT, record.toString());
         }
         for (String grant : record.getGrantedList()) {
-            int separator = grant.lastIndexOf(GRANT_SEPARATOR);
-            if (separator <= 0 || !OriginIds.valid(grant.substring(0, separator))
-                    || !grant.substring(separator + 1).matches("\\d+")) {
+            if (!validGrant(grant)) {
                 throw OriginErrors.invalid(OriginErrors.RECORD_CONTENT, grant);
             }
         }
+    }
+
+    private static boolean validGrant(String grant) {
+        // 新写法「出身#类型#序号」；旧写法「出身#下标」还会留在没迁移的记录里（比如退役出身的），照样认。
+        String[] parts = grant.split(String.valueOf(GRANT_SEPARATOR), -1);
+        boolean legacy = parts.length == 2 && parts[1].matches(INDEX);
+        boolean typed = parts.length == 3 && OriginIds.valid(parts[1]) && parts[2].matches(INDEX);
+        return OriginIds.valid(parts[0]) && (legacy || typed);
     }
 }

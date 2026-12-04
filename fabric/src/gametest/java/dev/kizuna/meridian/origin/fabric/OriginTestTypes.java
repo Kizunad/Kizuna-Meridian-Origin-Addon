@@ -22,6 +22,8 @@ public final class OriginTestTypes implements OriginEntrypoint {
     static final Map<UUID, List<Identifier>> NOTICES = new ConcurrentHashMap<>();
     /** 每个玩家每次进服收到的「出身已知」通知：出身 ID，没选时是空串。 */
     static final Map<UUID, List<String>> READY = new ConcurrentHashMap<>();
+    /** 这些玩家的「出身已知」通知让测试监听器抛异常，用来测监听器出错不冒到服务器 tick。 */
+    static final Set<UUID> READY_FAILS = ConcurrentHashMap.newKeySet();
     private static final Set<UUID> FAILED_ONCE = new HashSet<>();
 
     static final OriginTalentType<Gift> GIFT = OriginTalentType.oneShot(id("gift"), Gift.CODEC, (player, gift) -> {
@@ -39,6 +41,11 @@ public final class OriginTestTypes implements OriginEntrypoint {
                 .computeIfAbsent(player.getUUID(), absent -> new ArrayList<>()).add(origin.id()));
         Origins.READY.register((player, origin) -> READY.computeIfAbsent(player.getUUID(), absent -> new ArrayList<>())
                 .add(origin.map(known -> known.id().toString()).orElse("")));
+        Origins.READY.register((player, origin) -> {
+            if (READY_FAILS.contains(player.getUUID())) {
+                throw new IllegalStateException("测试：出身已知的监听器出错");
+            }
+        });
     }
 
     @Override

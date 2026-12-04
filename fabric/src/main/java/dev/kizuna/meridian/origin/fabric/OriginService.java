@@ -118,25 +118,33 @@ final class OriginService {
     }
 
     boolean open(ServerPlayer player) {
-        // 玩家自己要看：选过就给只读的那一张，没选就把候选再发一遍。
+        // 玩家自己要看：选过就给只读的那一张，没选就把候选再发一遍；配置关了选择时没选的人没有可看的。
         Optional<OriginRecord> record = record(player);
-        return record.isPresent() && offer(player, record.get());
+        if (record.isEmpty() || !settings.selection() && record.get().getChosen().isEmpty()) {
+            return false;
+        }
+        return offer(player, record.get());
     }
 
     private boolean settle(ServerPlayer player) {
-        // 身体读到了：没选的补齐候选并弹界面，选过的补发没发成的一次性天赋。
-        Optional<OriginRecord> record;
+        // 身体读到了才算这次进服处理过；读写记录、补发天赋、通知各附属哪一步出错，都只记日志，不冒到服务器 tick。
         try {
-            record = update(player, current -> {
-                if (definitions.retired(current.getChosen())) {
-                    return offered(player, OriginRecords.redrawn(current));
-                }
-                return offered(player, current);
-            });
+            return settleRecord(player);
         } catch (RuntimeException failure) {
-            LOGGER.log(Level.ERROR, "玩家 " + player.getScoreboardName() + " 的出身记录读写失败，这次进服不处理出身", failure);
+            LOGGER.log(Level.ERROR, "玩家 " + player.getScoreboardName() + " 的出身这次进服没处理完", failure);
             return true;
         }
+    }
+
+    private boolean settleRecord(ServerPlayer player) {
+        // 没选的补齐候选并弹界面，选过的补发没发成的一次性天赋。退役出身只在开放选择时清掉重抽，
+        // 关了选择就没法重选，先留着旧选择（它的天赋和麻烦不生效），等重新开放再处理。
+        Optional<OriginRecord> record = update(player, current -> {
+            if (settings.selection() && definitions.retired(current.getChosen())) {
+                return offered(player, OriginRecords.redrawn(current));
+            }
+            return offered(player, current);
+        });
         if (record.isEmpty()) {
             return false;
         }
@@ -183,10 +191,14 @@ final class OriginService {
 
     private void grant(ServerPlayer player, Origin origin) {
         // 一次性天赋逐条发：发成的记下来，抛异常的留到下次进服再试。天赋自己可能改身体，所以发完再读身体记账。
-        OriginRecord record = record(player).orElseThrow();
+        // 旧存档按下标记的账先换成按类型的键，再按新键判断发没发过。
+        String id = origin.id().toString();
+        List<String> types = origin.talents().stream().map(talent -> talent.type().id().toString()).toList();
+        OriginRecord record = update(player, current -> OriginRecords.migrated(current, id, types)).orElseThrow();
+        List<String> keys = OriginRecords.grantKeys(id, types);
         List<String> done = new ArrayList<>();
         for (int index = 0; index < origin.talents().size(); index++) {
-            String key = OriginRecords.grantKey(origin.id().toString(), index);
+            String key = keys.get(index);
             if (!record.getGrantedList().contains(key) && granted(player, origin.talents().get(index), key)) {
                 done.add(key);
             }

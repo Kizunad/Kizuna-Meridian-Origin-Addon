@@ -18,6 +18,8 @@ import static org.junit.Assert.assertTrue;
 public final class OriginRecordsTest {
     private static final List<String> OFFERED = List.of("t:farmer", "t:orphan", "t:apprentice");
     private static final long NOW = 123_456L;
+    private static final String GIFT = "t:gift";
+    private static final String MARK = "t:mark";
 
     @Test
     public void recordSurvivesTheBodyProgressRoundTrip() {
@@ -27,7 +29,7 @@ public final class OriginRecordsTest {
         assertTrue(empty.getChosen().isEmpty());
         OriginRecord offered = OriginRecords.offered(empty, OFFERED);
         OriginRecord chosen = OriginRecords.chosen(offered, "t:orphan", NOW).orElseThrow();
-        OriginRecord granted = OriginRecords.granted(chosen, OriginRecords.grantKey("t:orphan", 0));
+        OriginRecord granted = OriginRecords.granted(chosen, OriginRecords.grantKeys("t:orphan", List.of(GIFT)).getFirst());
         assertEquals(granted, OriginRecords.read(stored(granted)));
         assertEquals(OFFERED, granted.getOfferedList());
         assertEquals(NOW, granted.getChosenAtMillis());
@@ -49,7 +51,7 @@ public final class OriginRecordsTest {
         // 发成一条记一条；同一条再记不变。调试重抽清掉候选和选定、轮次加一，已发过的不清。
         OriginRecord offered = OriginRecords.offered(OriginRecords.read(BodySnapshot.getDefaultInstance()), OFFERED);
         OriginRecord chosen = OriginRecords.chosen(offered, "t:orphan", NOW).orElseThrow();
-        String key = OriginRecords.grantKey("t:orphan", 1);
+        String key = OriginRecords.grantKeys("t:orphan", List.of(MARK, GIFT)).get(1);
         OriginRecord granted = OriginRecords.granted(chosen, key);
         assertEquals(List.of(key), granted.getGrantedList());
         assertEquals(granted, OriginRecords.granted(granted, key));
@@ -82,12 +84,42 @@ public final class OriginRecordsTest {
                 valid.toBuilder().addOffered("t:farmer").addOffered("t:farmer").build(),
                 valid.toBuilder().setChosen("Farmer").build(),
                 valid.toBuilder().addGranted("t:farmer").build(),
-                valid.toBuilder().addGranted("t:farmer#x").build())) {
+                valid.toBuilder().addGranted("t:farmer#x").build(),
+                valid.toBuilder().addGranted("t:farmer#gift#0").build(),
+                valid.toBuilder().addGranted("t:farmer#t:gift#x").build(),
+                valid.toBuilder().addGranted("t:farmer#t:gift#0#1").build())) {
             assertThrows(IllegalArgumentException.class, () -> OriginRecords.read(stored(broken)));
             assertThrows(IllegalArgumentException.class,
                     () -> OriginRecords.write(BodyActivity.newBuilder(), broken));
         }
         assertFalse(valid.getOfferedList().contains("t:farmer"));
+    }
+
+    @Test
+    public void grantKeysFollowTheTalentTypeNotItsPosition() {
+        // 同一出身里调换不同类型天赋的先后、在前面插一份别的类型，已发那份的记账键不变；同类型按第几份区分。
+        List<String> before = OriginRecords.grantKeys("t:orphan", List.of(GIFT, MARK, GIFT));
+        List<String> reordered = OriginRecords.grantKeys("t:orphan", List.of(MARK, GIFT, GIFT));
+        assertEquals(List.of("t:orphan#t:gift#0", "t:orphan#t:mark#0", "t:orphan#t:gift#1"), before);
+        assertEquals(before.get(0), reordered.get(1));
+        assertEquals(before.get(1), reordered.get(0));
+        assertEquals(before.get(2), reordered.get(2));
+        assertEquals(before.getFirst(), OriginRecords.grantKeys("t:orphan", List.of("t:other", GIFT)).get(1));
+    }
+
+    @Test
+    public void legacyIndexKeysMigrateToTypeKeys() {
+        // 旧存档按下标记的账，按出身现在的 talents 换成新写法；别的出身、超出下标的旧记录原样留着，读写都合法。
+        OriginRecord legacy = OriginRecord.newBuilder().setSchemaVersion(OriginRecords.SCHEMA_VERSION)
+                .addGranted("t:orphan#1").addGranted("t:orphan#7").addGranted("t:retired#0").build();
+        OriginRecord migrated = OriginRecords.migrated(OriginRecords.read(stored(legacy)), "t:orphan",
+                List.of(MARK, GIFT));
+        assertEquals(List.of("t:orphan#t:gift#0", "t:orphan#7", "t:retired#0"), migrated.getGrantedList());
+        assertEquals(migrated, OriginRecords.read(stored(migrated)));
+        assertEquals(migrated, OriginRecords.migrated(migrated, "t:orphan", List.of(MARK, GIFT)));
+        OriginRecord both = legacy.toBuilder().addGranted("t:orphan#t:gift#0").build();
+        assertEquals(List.of("t:orphan#t:gift#0", "t:orphan#7", "t:retired#0"),
+                OriginRecords.migrated(both, "t:orphan", List.of(MARK, GIFT)).getGrantedList());
     }
 
     private static BodySnapshot stored(OriginRecord record) {
