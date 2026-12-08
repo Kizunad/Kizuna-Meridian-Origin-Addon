@@ -5,7 +5,10 @@
   "name": "出身界面客户端测试",
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.kizuna.meridian.origin.fabric.client.OriginScreenClientTest"],
+    "client": [
+      "dev.kizuna.meridian.origin.fabric.client.OriginScreenClientTest",
+      "dev.kizuna.meridian.origin.fabric.client.OriginLotsClientTest"
+    ],
     "meridian_origin": ["dev.kizuna.meridian.origin.fabric.client.OriginSampleTypes"]
   },
   "depends": {

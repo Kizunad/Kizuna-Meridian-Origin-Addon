@@ -11,11 +11,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-/** 抽候选出身：同种子同结果、按权重、同组至多一个、缺了只补缺的。 */
+/** 抽候选出身：同种子同结果、按权重、同组至多一个、缺了只补缺的；重新抽重新抽，上一批没出现的优先。 */
 public final class OriginDrawTest {
     private static final long WORLD_SEED = 20261115L;
     private static final UUID PLAYER = UUID.fromString("0e3c7a52-5b1e-4c37-9d0a-6b2f4f8f1a10");
@@ -110,5 +111,69 @@ public final class OriginDrawTest {
 
     private static Candidate grouped(String id) {
         return new Candidate(id, 5, Optional.of("spirit"));
+    }
+
+    @Test
+    public void rerollAlwaysBringsInTheOriginsThePreviousBatchLacked() {
+        // 四个出身抽三个：每次重新抽，上一批没出现的那一个一定在新一批里；仍是三个不重复的。
+        List<Candidate> four = PLAIN.subList(0, 4);
+        for (int round = 0; round < ROUNDS; round++) {
+            List<String> previous = OriginDraw.draw(four, OFFER, round);
+            String missing = four.stream().map(Candidate::id).filter(id -> !previous.contains(id)).findFirst()
+                    .orElseThrow();
+            List<String> next = OriginDraw.reroll(previous, four, OFFER, OriginDraw.seed(WORLD_SEED, PLAYER, 0, round + 1));
+            assertTrue(previous + " -> " + next, next.contains(missing));
+            assertEquals(OFFER, new HashSet<>(next).size());
+            assertNotEquals(new HashSet<>(previous), new HashSet<>(next));
+        }
+    }
+
+    @Test
+    public void rerollTakesAllNewOriginsWhenThePoolIsLargeEnough() {
+        // 池子里上一批以外的出身够一整批时，新一批全是新的；新面孔不固定排在头一张。
+        List<Candidate> seven = List.of(plain("t:a", 10), plain("t:b", 10), plain("t:c", 10), plain("t:d", 10),
+                plain("t:e", 10), plain("t:f", 10), plain("t:g", 10));
+        List<String> previous = List.of("t:a", "t:b", "t:c");
+        var firsts = new HashSet<String>();
+        for (int round = 0; round < ROUNDS; round++) {
+            List<String> next = OriginDraw.reroll(previous, seven, OFFER, round);
+            assertTrue(next.toString(), next.stream().noneMatch(previous::contains));
+            firsts.add(next.getFirst());
+        }
+        assertEquals(4, firsts.size());
+        // 四个出身时新一批里只有一个新的，它也不总在头一张。
+        List<Candidate> four = seven.subList(0, 4);
+        var places = new HashSet<Integer>();
+        for (int round = 0; round < ROUNDS; round++) {
+            places.add(OriginDraw.reroll(previous, four, OFFER, round).indexOf("t:d"));
+        }
+        assertEquals(java.util.Set.of(0, 1, 2), places);
+    }
+
+    @Test
+    public void rerollKeepsGroupsExclusiveAndIsRepeatable() {
+        // 重新抽出来的一批照样同组至多一个；同一个种子重新抽出同一批，和读取先后无关。
+        List<Candidate> grouped = List.of(plain("t:farmer", 10), plain("t:orphan", 10),
+                new Candidate("t:fire", 10, Optional.of("spirit")), new Candidate("t:water", 10, Optional.of("spirit")),
+                new Candidate("t:wood", 10, Optional.of("spirit")));
+        List<String> previous = List.of("t:farmer", "t:orphan", "t:fire");
+        for (int round = 0; round < ROUNDS; round++) {
+            List<String> next = OriginDraw.reroll(previous, grouped, OFFER, round);
+            assertTrue(next.toString(), next.stream().filter(id -> !List.of("t:farmer", "t:orphan").contains(id))
+                    .count() == 1);
+            assertTrue(next.toString(), next.contains("t:water") || next.contains("t:wood"));
+            assertEquals(next, OriginDraw.reroll(previous, grouped.reversed(), OFFER, round));
+        }
+    }
+
+    @Test
+    public void rerollIsOnlyPossibleWhenThePoolHasOtherOrigins() {
+        // 池子里只有这一批时换不出东西；多一个就能换。没重新抽过时的种子就是这一轮原来的种子。
+        List<String> offered = List.of("t:farmer", "t:orphan", "t:apprentice");
+        assertFalse(OriginDraw.canReroll(offered, PLAIN.subList(0, 3)));
+        assertTrue(OriginDraw.canReroll(offered, PLAIN.subList(0, 4)));
+        assertEquals(OriginDraw.seed(WORLD_SEED, PLAYER, 2), OriginDraw.seed(WORLD_SEED, PLAYER, 2, 0));
+        assertNotEquals(OriginDraw.seed(WORLD_SEED, PLAYER, 2, 1), OriginDraw.seed(WORLD_SEED, PLAYER, 2, 0));
+        assertNotEquals(OriginDraw.seed(WORLD_SEED, PLAYER, 2, 1), OriginDraw.seed(WORLD_SEED, PLAYER, 2, 2));
     }
 }

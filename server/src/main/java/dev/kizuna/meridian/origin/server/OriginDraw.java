@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.UUID;
 
-/** 抽候选出身：按权重不放回地抽，同一组至多出一个；同一个种子总抽出同一组。 */
+/** 抽候选出身：按权重不放回地抽，同一组至多出一个；同一个种子总抽出同一组。玩家重新抽时重新抽，上一批没出现的优先。 */
 public final class OriginDraw {
     private OriginDraw() {
         // 只有纯函数。
@@ -34,6 +34,35 @@ public final class OriginDraw {
         return new SplittableRandom(mixed).nextLong();
     }
 
+    public static long seed(long worldSeed, UUID player, int round, int reroll) {
+        // 玩家每重新抽一次换一个种子；没重新抽过时就是这一轮原来的种子，老存档里已经抽好的候选补抽时不变。
+        long base = seed(worldSeed, player, round);
+        return reroll == 0 ? base : new SplittableRandom(base ^ reroll * 0x94D049BB133111EBL).nextLong();
+    }
+
+    public static boolean canReroll(List<String> offered, Collection<Candidate> candidates) {
+        // 池子里得有这一批以外的出身，重新抽才换得出东西。
+        return candidates.stream().anyMatch(candidate -> !offered.contains(candidate.id()));
+    }
+
+    public static List<String> reroll(List<String> previous, Collection<Candidate> candidates, int count, long seed) {
+        // 重新抽：先在上一批没出现的出身里按权重抽，抽满或抽完为止；还缺的再从上一批出现过的里补。
+        // 所以只要池子里有上一批以外的出身，新一批里一定见得到；最后打乱先后，新面孔不总排在头一张。
+        List<Candidate> pool = sorted(candidates);
+        List<Candidate> fresh = pool.stream().filter(candidate -> !previous.contains(candidate.id())).toList();
+        var random = new SplittableRandom(seed);
+        var picked = new ArrayList<Candidate>();
+        fill(picked, fresh, count, random);
+        fill(picked, pool, count, random);
+        for (int last = picked.size() - 1; last > 0; last--) {
+            int other = random.nextInt(last + 1);
+            Candidate moved = picked.get(last);
+            picked.set(last, picked.get(other));
+            picked.set(other, moved);
+        }
+        return picked.stream().map(Candidate::id).toList();
+    }
+
     public static List<String> draw(Collection<Candidate> candidates, int count, long seed) {
         // 从头抽一组。
         return refill(List.of(), candidates, count, seed);
@@ -46,7 +75,12 @@ public final class OriginDraw {
         for (String id : offered) {
             pool.stream().filter(candidate -> candidate.id().equals(id)).findFirst().ifPresent(picked::add);
         }
-        var random = new SplittableRandom(seed);
+        fill(picked, pool, count, new SplittableRandom(seed));
+        return picked.stream().map(Candidate::id).toList();
+    }
+
+    private static void fill(List<Candidate> picked, List<Candidate> pool, int count, SplittableRandom random) {
+        // 从 pool 里按权重一个个抽进 picked，到 count 个或没得抽为止。
         while (picked.size() < count) {
             List<Candidate> open = open(pool, picked);
             if (open.isEmpty()) {
@@ -54,7 +88,6 @@ public final class OriginDraw {
             }
             picked.add(weighted(open, random));
         }
-        return picked.stream().map(Candidate::id).toList();
     }
 
     private static List<Candidate> sorted(Collection<Candidate> candidates) {

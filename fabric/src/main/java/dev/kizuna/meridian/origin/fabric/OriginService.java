@@ -95,6 +95,32 @@ final class OriginService {
         return accepted[0];
     }
 
+    boolean reroll(ServerPlayer player, int batch) {
+        // 玩家在界面上要重新抽：结果全由这里定，客户端只带回它看到的是第几批。
+        // 没选定、还有次数、池子里有这一批以外的出身、批次对得上才换；换没换都把现在这批再发一遍，
+        // 界面据此解开按钮、更新剩余次数。连点出来的第二个包批次对不上，不会多扣一次。
+        // 身体还没读到的、已经选定的都不回包：选定后才到的旧包不该把只读的那一张又弹出来。
+        Optional<Identifier> decided = chosen.get(player.getUUID());
+        if (!settings.selection() || decided == null || decided.isPresent()) {
+            return false;
+        }
+        List<OriginDraw.Candidate> candidates = candidates();
+        boolean[] changed = new boolean[1];
+        Optional<OriginRecord> record = update(player, current -> {
+            if (rerollsLeft(current, candidates) == 0) {
+                return current;
+            }
+            long seed = OriginDraw.seed(player.level().getServer().overworld().getSeed(), player.getUUID(),
+                    current.getDrawRound(), current.getRerolls() + 1);
+            Optional<OriginRecord> next = OriginRecords.rerolled(current, batch,
+                    OriginDraw.reroll(current.getOfferedList(), candidates, settings.offerCount(), seed));
+            changed[0] = next.isPresent();
+            return next.orElse(current);
+        });
+        record.ifPresent(current -> offer(player, current));
+        return changed[0];
+    }
+
     boolean assign(ServerPlayer player, Identifier origin) {
         // 调试指令直接定出身，不看候选；照常发一次性天赋、通知各附属。
         if (!definitions.all().containsKey(origin)) {
@@ -170,14 +196,26 @@ final class OriginService {
         if (!settings.selection() || !record.getChosen().isEmpty()) {
             return record;
         }
-        List<OriginDraw.Candidate> candidates = definitions.all().values().stream()
+        long seed = OriginDraw.seed(player.level().getServer().overworld().getSeed(), player.getUUID(),
+                record.getDrawRound(), record.getRerolls());
+        return OriginRecords.offered(record,
+                OriginDraw.refill(record.getOfferedList(), candidates(), settings.offerCount(), seed));
+    }
+
+    private List<OriginDraw.Candidate> candidates() {
+        // 眼下能参与抽选的出身：数据包里有、配置没停用。
+        return definitions.all().values().stream()
                 .filter(origin -> !settings.disabled().contains(origin.id().toString()))
                 .map(origin -> new OriginDraw.Candidate(origin.id().toString(), origin.weight(), origin.group()))
                 .toList();
-        long seed = OriginDraw.seed(player.level().getServer().overworld().getSeed(), player.getUUID(),
-                record.getDrawRound());
-        return OriginRecords.offered(record,
-                OriginDraw.refill(record.getOfferedList(), candidates, settings.offerCount(), seed));
+    }
+
+    private int rerollsLeft(OriginRecord record, List<OriginDraw.Candidate> candidates) {
+        // 选定以后、池子里没有这一批以外的出身时都不能再换；否则是配置的次数减去已经换过的。
+        if (!record.getChosen().isEmpty() || !OriginDraw.canReroll(record.getOfferedList(), candidates)) {
+            return 0;
+        }
+        return Math.max(0, settings.rerollCount() - record.getRerolls());
     }
 
     private void settled(ServerPlayer player, Identifier id) {
@@ -230,10 +268,11 @@ final class OriginService {
     }
 
     private boolean offer(ServerPlayer player, OriginRecord record) {
-        // 选过的只发选定那一张（只读），没选的发候选；数据包里已经没有的出身不发。
+        // 选过的只发选定那一张（只读），没选的发候选，带上这是第几批、还能重新抽几次；数据包里已经没有的出身不发。
         boolean decided = !record.getChosen().isEmpty();
         List<String> ids = decided ? List.of(record.getChosen()) : record.getOfferedList();
-        var offer = OriginOffer.newBuilder().setChosen(decided);
+        var offer = OriginOffer.newBuilder().setChosen(decided).setBatch(record.getRerolls())
+                .setRerollsLeft(rerollsLeft(record, candidates()));
         for (String id : ids) {
             Origin origin = definitions.all().get(Identifier.parse(id));
             if (origin != null) {

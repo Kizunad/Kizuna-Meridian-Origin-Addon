@@ -18,6 +18,8 @@ message OriginRecord {
   repeated string granted = 5;
   // 第几轮抽选，参与抽选的随机种子。正常游戏里一直是 0；调试指令让玩家重抽时加一，才抽得出另一组。
   int32 draw_round = 6;
+  // 这一轮里玩家自己重新抽过几次，也参与随机种子；换轮（调试重抽、退役重选）时清零。
+  int32 rerolls = 7;
 }
 
 // 服务端 → 客户端：打开出身界面。
@@ -26,6 +28,10 @@ message OriginOffer {
   repeated OriginCard cards = 1;
   // true 表示已经选定，界面只能看。
   bool chosen = 2;
+  // 还能重新抽几次。0 表示不能：次数用完了、池子里没有这一批以外的出身、或者已经选定。
+  int32 rerolls_left = 3;
+  // 这是这一轮的第几批候选（玩家重新抽过几次）。客户端要重新抽时原样带回。
+  int32 batch = 4;
 }
 
 // 界面上的一张出身。文字都由客户端按 id 取语言键：
@@ -37,6 +43,12 @@ message OriginCard {
   // 天赋、麻烦各有几行界面文字，各至多 8 行。
   int32 talent_lines = 3;
   int32 threat_lines = 4;
+}
+
+// 客户端 → 服务端：这一批不要，重新抽。
+message OriginReroll {
+  // 客户端眼下看到的是第几批。和服务端记的对不上（连点、迟到的旧包）就不换。
+  int32 batch = 1;
 }
 
 // 客户端 → 服务端：选定这个出身。

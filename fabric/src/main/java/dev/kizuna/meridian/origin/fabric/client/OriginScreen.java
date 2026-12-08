@@ -15,7 +15,6 @@ import io.wispforest.owo.ui.core.Sizing;
 import io.wispforest.owo.ui.core.Surface;
 import io.wispforest.owo.ui.core.VerticalAlignment;
 import java.util.Optional;
-import java.util.function.Consumer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -24,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 /**
  * 出身界面：几张并排的纸，每张上半是来历，下半照实列天赋和天生的麻烦。
  * 没选时每张底下有「就是它」，点了以后底栏换成确认；选过以后只有一张，只能看。
+ * 服务端说还能抽的时候，底栏多一个「重新抽」和剩余次数；不能换时底栏和原来一样。
  *
  * <p>中性底色，不带主题边框。窗口窄得并排放不下时改成上下排，整列可以滚动。</p>
  *
@@ -61,7 +61,9 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     private static final Color TEXT = Color.ofArgb(0xFFD0D0D4);
     private static final Color SECTION = Color.ofArgb(0xFF9A9AA2);
     private final OriginOffer offer;
-    private final Consumer<String> choose;
+    private final OriginActions actions;
+    /** 点了「重新抽」、新的候选还没回来；这期间按钮按不动，免得连点。 */
+    private boolean rerolling;
     /** 点了「就是它」、还没确认的那一张。 */
     private Optional<OriginCard> picked = Optional.empty();
     private FlowLayout root;
@@ -72,11 +74,11 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     /** 打开界面以前抬头显示是不是本来就收着；null 表示还没记。 */
     private Boolean hudWasHidden;
 
-    public OriginScreen(OriginOffer offer, Consumer<String> choose) {
+    public OriginScreen(OriginOffer offer, OriginActions actions) {
         super(Component.translatable(offer.getChosen() ? "screen.meridian_origin.title.chosen"
                 : "screen.meridian_origin.title"));
         this.offer = offer;
-        this.choose = choose;
+        this.actions = actions;
     }
 
     @Override
@@ -138,6 +140,11 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         return contentHeight() <= room;
     }
 
+    Optional<io.wispforest.owo.ui.component.ButtonComponent> rerollButton() {
+        // 底栏上的「重新抽」；不能换、已点选或选过以后没有这个按钮。
+        return Optional.ofNullable(root.childById(io.wispforest.owo.ui.component.ButtonComponent.class, "reroll"));
+    }
+
     void pick(OriginCard card) {
         // 点了某一张的「就是它」：先不发，底栏换成确认。
         picked = Optional.of(card);
@@ -146,8 +153,18 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
 
     void settle() {
         // 确认：把出身 ID 交出去，合上界面。
-        choose.accept(picked.orElseThrow().getId());
+        actions.choose().accept(picked.orElseThrow().getId());
         onClose();
+    }
+
+    void reroll() {
+        // 重新抽：只把眼下是第几批发出去，按钮先按住；新候选回来时客户端会换上新的界面。
+        if (rerolling || offer.getRerollsLeft() == 0) {
+            return;
+        }
+        rerolling = true;
+        actions.reroll().accept(offer.getBatch());
+        rebuild();
     }
 
     void reconsider() {
@@ -346,7 +363,8 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private FlowLayout footer() {
-        // 底栏三种样子：选过的只有「合上」；没点选时提醒不能改，可以先不选；点选以后问一遍再定。
+        // 底栏三种样子：选过的只有「合上」；没点选时提醒不能改，可以先不选，还能抽的话多一个「重新抽」；
+        // 点选以后问一遍再定。
         FlowLayout bar = UIContainers.horizontalFlow(Sizing.content(), Sizing.content());
         bar.gap(GAP);
         bar.verticalAlignment(VerticalAlignment.CENTER);
@@ -354,6 +372,13 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
             bar.child(button("screen.meridian_origin.close", "close", this::onClose));
         } else if (picked.isEmpty()) {
             bar.child(UIComponents.label(Component.translatable("screen.meridian_origin.final")).color(TEXT));
+            if (offer.getRerollsLeft() > 0) {
+                var reroll = button("screen.meridian_origin.reroll", "reroll", this::reroll);
+                reroll.active = !rerolling;
+                bar.child(reroll);
+                bar.child(UIComponents.label(Component.translatable("screen.meridian_origin.reroll.left",
+                        offer.getRerollsLeft())).color(TEXT).id("reroll-left"));
+            }
             bar.child(button("screen.meridian_origin.later", "later", this::onClose));
         } else {
             Component name = Component.translatable(key(picked.get()) + ".name");

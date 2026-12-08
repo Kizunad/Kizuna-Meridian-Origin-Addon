@@ -6,6 +6,7 @@ import dev.kizuna.meridian.fabric.ProtobufChannel;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginChoice;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginOffer;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginRecord;
+import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginReroll;
 import dev.kizuna.meridian.technique.fabric.testing.RecordingConnection;
 import dev.kizuna.meridian.technique.fabric.testing.TestPlayers;
 import java.util.List;
@@ -57,6 +58,12 @@ final class OriginTestPlayer implements AutoCloseable {
     /** 像客户端那样发一个「选定」包，经正式的游戏阶段网络处理器，返回前同步处理完。 */
     void choose(String origin) {
         send(OriginChoice.newBuilder().setId(origin).build().toByteArray());
+    }
+
+    /** 像客户端那样发一个「重新抽」包，带上它看到的是第几批；返回前同步处理完。 */
+    void reroll(int batch) {
+        var payload = OriginNetworking.REROLL.payload(OriginReroll.newBuilder().setBatch(batch).build().toByteArray());
+        player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(payload));
     }
 
     void send(byte[] choice) {

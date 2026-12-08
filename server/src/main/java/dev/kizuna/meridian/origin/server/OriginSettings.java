@@ -11,11 +11,14 @@ import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** meridian-origin.toml：要不要弹选择界面、一次抽几个、哪些出身不参与抽选。 */
-public record OriginSettings(boolean selection, int offerCount, Set<String> disabled) {
+/** meridian-origin.toml：要不要弹选择界面、一次抽几个、能重新抽几次、哪些出身不参与抽选。 */
+public record OriginSettings(boolean selection, int offerCount, int rerollCount, Set<String> disabled) {
     public static final String DEFAULT_RESOURCE = "/meridian-origin.toml";
     public static final int MAX_OFFER_COUNT = 8;
-    private static final Set<String> KEYS = Set.of("selection", "offer_count", "disabled");
+    public static final int MAX_REROLL_COUNT = 20;
+    /** 配置里没写 reroll_count 时按这个数：这个键是后加的，老配置文件里没有。 */
+    public static final int DEFAULT_REROLL_COUNT = 3;
+    private static final Set<String> KEYS = Set.of("selection", "offer_count", "reroll_count", "disabled");
 
     public OriginSettings {
         // 配置加载后只读。
@@ -41,7 +44,7 @@ public record OriginSettings(boolean selection, int offerCount, Set<String> disa
     }
 
     public static OriginSettings parse(String text) {
-        // 三个键都要写；不认识的键拒绝，免得写错键名还以为生效了。
+        // selection、offer_count、disabled 都要写，reroll_count 可以不写；不认识的键拒绝，免得写错键名还以为生效了。
         TomlParseResult config = Toml.parse(text);
         if (config.hasErrors()) {
             throw OriginErrors.invalid(OriginErrors.SETTINGS_FORMAT, config.errors().toString());
@@ -54,7 +57,23 @@ public record OriginSettings(boolean selection, int offerCount, Set<String> disa
         if (!config.isBoolean("selection")) {
             throw OriginErrors.invalid(OriginErrors.SETTINGS_SELECTION, String.valueOf(config.get("selection")));
         }
-        return new OriginSettings(config.getBoolean("selection"), offerCount(config), disabled(config));
+        return new OriginSettings(config.getBoolean("selection"), offerCount(config), rerollCount(config),
+                disabled(config));
+    }
+
+    private static int rerollCount(TomlParseResult config) {
+        // 后加的键：老配置里没有就按缺省次数，写了就得是范围内的整数。
+        if (!config.contains("reroll_count")) {
+            return DEFAULT_REROLL_COUNT;
+        }
+        if (!config.isLong("reroll_count")) {
+            throw OriginErrors.invalid(OriginErrors.SETTINGS_REROLL_COUNT, String.valueOf(config.get("reroll_count")));
+        }
+        long count = config.getLong("reroll_count");
+        if (count < 0 || count > MAX_REROLL_COUNT) {
+            throw OriginErrors.invalid(OriginErrors.SETTINGS_REROLL_COUNT, String.valueOf(count));
+        }
+        return (int) count;
     }
 
     private static int offerCount(TomlParseResult config) {

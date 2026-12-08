@@ -343,7 +343,8 @@ public final class OriginGameTest {
     public void selectionSwitchedOffNeitherOffersNorAccepts(GameTestHelper context) {
         // 配置关掉选择的服务：玩家进服不发候选包，发来的选定也不接受。（正式服务照默认配置跑，先让它把候选抽好。）
         var fixture = new OriginTestPlayer(context, UUID.randomUUID());
-        var off = new OriginService(new OriginSettings(false /* selection */, OFFER_COUNT, Set.of()),
+        var off = new OriginService(new OriginSettings(false /* selection */, OFFER_COUNT,
+                OriginSettings.DEFAULT_REROLL_COUNT, Set.of()),
                 OriginFabric.definitions(), new OriginBodies());
         await(context, WAIT_TICKS, () -> !fixture.offers().isEmpty(), "进服没有收到出身候选", () -> {
             try (fixture) {
@@ -366,7 +367,8 @@ public final class OriginGameTest {
         // 关掉选择时没法重选：选定的出身退役了也不清掉，等重新开放选择再重抽。
         String retired = PREFIX + "retired";
         var fixture = new OriginTestPlayer(context, UUID.randomUUID());
-        var off = new OriginService(new OriginSettings(false /* selection */, OFFER_COUNT, Set.of()),
+        var off = new OriginService(new OriginSettings(false /* selection */, OFFER_COUNT,
+                OriginSettings.DEFAULT_REROLL_COUNT, Set.of()),
                 OriginFabric.definitions(), new OriginBodies());
         await(context, WAIT_TICKS, () -> !fixture.offers().isEmpty(), "进服没有收到出身候选", () -> {
             try (fixture) {
@@ -408,7 +410,8 @@ public final class OriginGameTest {
     public void failingReadyListenerStaysInsideTheJoinStep(GameTestHelper context) {
         // 别的附属听「出身已知」时抛异常：记日志，不冒到服务器 tick，也不每 tick 重试。
         var fixture = new OriginTestPlayer(context, UUID.randomUUID());
-        var service = new OriginService(new OriginSettings(true /* selection */, OFFER_COUNT, Set.of()),
+        var service = new OriginService(new OriginSettings(true /* selection */, OFFER_COUNT,
+                OriginSettings.DEFAULT_REROLL_COUNT, Set.of()),
                 OriginFabric.definitions(), new OriginBodies());
         UUID id = fixture.player.getUUID();
         await(context, WAIT_TICKS, () -> OriginTestTypes.READY.containsKey(id), "进服没有通知出身已知", () -> {

@@ -8,6 +8,7 @@ public final class OriginErrors {
     public static final String SETTINGS_KEY = "出身配置里有不认识的键";
     public static final String SETTINGS_SELECTION = "selection 必须是布尔值";
     public static final String SETTINGS_OFFER_COUNT = "offer_count 必须是 1～8 的整数";
+    public static final String SETTINGS_REROLL_COUNT = "reroll_count 必须是 0～20 的整数";
     public static final String SETTINGS_DISABLED = "disabled 必须是出身 ID 的数组";
     public static final String ORIGIN_ID = "出身 ID 必须是带命名空间的 ID";
     public static final String CANDIDATE_WEIGHT = "出身的抽选权重必须是正整数";

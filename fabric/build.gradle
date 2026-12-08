@@ -31,6 +31,8 @@ dependencies {
     include libs.antlr.runtime
     // 选择界面直接用 owo-lib 写；运行时由完整装配提供。
     compileOnly libs.owo
+    // 界面分新旧两版，玩家用哪一版记在必装的界面框架里；这里只读它，运行时由完整装配提供。
+    compileOnly files(kizunaWorkspace.artifact('inventory-ui', '', false))
     // owo 给原版类注入了接口，Loom 编译用的原版 JAR 带着这些接口；单测一加载原版类就要找到它们。
     testRuntimeOnly libs.owo
     testImplementation libs.junit4
@@ -94,6 +96,8 @@ loom {
 }
 
 // 客户端截图验收的窗口大小和输出目录名可以改，窄窗口另跑一次：-PoriginClientSize=480x720 -PoriginClientShots=narrow。
+// 目录名写 reroll 的那一趟验旧版界面的「重新抽」，用默认配置；旧版其余各趟把重新抽的次数配成 0，底栏照没有这个按钮时的样子拍。
+// 目录名以 lots 开头的各趟验新版（签筒抽签）界面，用默认配置；以 lots-real 开头的只留正式出身（样例出身停用）。
 def clientSize = providers.gradleProperty('originClientSize').getOrElse('1280x720').split('x')
 def clientShots = providers.gradleProperty('originClientShots').getOrElse('wide')
 loom {
@@ -143,7 +147,13 @@ afterEvaluate {
         dependsOn tasks.named('prepareClientTestWorld')
         def report = layout.buildDirectory.file('clienttest-results.txt')
         def options = layout.buildDirectory.file('clienttest/options.txt')
+        def settings = layout.buildDirectory.file('clienttest/config/meridian-origin.toml')
+        def rerolls = clientShots == 'reroll' || clientShots.startsWith('lots') ? 3 : 0
+        def disabled = clientShots.startsWith('lots-real')
+                ? "'meridian_origin_sample:apprentice', 'meridian_origin_sample:farmer', 'meridian_origin_sample:orphan'" : ''
         doFirst {
+            settings.get().asFile.parentFile.mkdirs()
+            settings.get().asFile.text = "selection = true\noffer_count = 3\nreroll_count = ${rerolls}\ndisabled = [${disabled}]\n"
             report.get().asFile.text = 'success=false\n'
             // 以简体中文启动；4903 是 26.2 的数据版本，免得选项走升级。
             // 26.2 首次启动先弹无障碍引导，挡住 quickPlay 进不了世界，所以每次都标记为已引导。

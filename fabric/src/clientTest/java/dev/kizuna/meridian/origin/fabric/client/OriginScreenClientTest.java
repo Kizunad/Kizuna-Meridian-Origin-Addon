@@ -1,11 +1,16 @@
 package dev.kizuna.meridian.origin.fabric.client;
 
+import dev.kizuna.inventoryui.client.InventoryUiClient;
+import dev.kizuna.inventoryui.workspace.UiVersion;
 import dev.kizuna.meridian.origin.fabric.Origin;
 import dev.kizuna.meridian.origin.fabric.Origins;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginCard;
+import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginOffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.CloudStatus;
@@ -14,27 +19,45 @@ import net.minecraft.client.Screenshot;
 import net.minecraft.resources.Identifier;
 
 /**
- * 真客户端里走一遍选出身：进单人世界后界面自己弹出三张样例出身，截一张；点第一张的「就是它」，底栏换成确认，截一张；
+ * 真客户端里走一遍旧版界面的选出身（先把界面切到旧版）：进单人世界后界面自己弹出三张样例出身，截一张；点第一张的「就是它」，底栏换成确认，截一张；
  * 确认以后服务端记下出身，用 /meridian body origin 再打开，只剩选定那一张、只能看，截一张。
+ * 这一趟的配置把重新抽的次数写成 0，底栏要和没有「重新抽」以前一样。
+ *
+ * <p>截图目录名是 reroll 的那一趟用默认配置（能换三次），改走「重新抽」：底栏有按钮和剩余次数，截一张；
+ * 连点两下只算一次，服务端换来另一批，每换一次截一张；三次用完按钮消失。这一趟不选定，直接合上。</p>
  */
 public final class OriginScreenClientTest implements ClientModInitializer {
     private static final int READY_TICKS = 60;
     private static final int TIMEOUT_TICKS = 1200;
     private static final int SETTLE_TICKS = 20;
     private static final int OFFERED = 3;
-    private static final Path SHOTS = Path.of("../origin-screens", System.getProperty("meridian.origin.shots", "wide"));
+    private static final int REROLLS = 3;
+    private static final String SHOTS_NAME = System.getProperty("meridian.origin.shots", "wide");
+    private static final boolean REROLL = "reroll".equals(SHOTS_NAME);
+    private static final Path SHOTS = Path.of("../origin-screens", SHOTS_NAME);
     private static final Path REPORT = Path.of("../clienttest-results.txt");
     private Stage stage = Stage.WAITING;
     private int ticks;
     private int stageTick;
     private String picked;
+    /** 重新抽那一趟：界面上摆着的是第几批、这一批是哪几张、这一批点过「重新抽」没有。 */
+    private int batch;
+    private Set<String> shown = Set.of();
+    private boolean asked;
+    /** 截过图的最后一批。 */
+    private int captured;
+    /** 已经让服务端把候选再发过一遍（从新版界面切到旧版时用）。 */
+    private boolean reasked;
 
-    private enum Stage { WAITING, OFFERED, PICKED, SETTLING, REOPENED, CAPTURING, FINISHING, DONE }
+    private enum Stage { WAITING, OFFERED, PICKED, SETTLING, REOPENED, REROLLING, CAPTURING, FINISHING, DONE }
 
     @Override
     public void onInitializeClient() {
         // 截图在客户端刻末尾发起主帧缓冲拷贝，此时其中是上一帧完整画面；等回调期间停在 CAPTURING。
-        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        // 目录名以 lots 开头的各趟归新版界面的测试，这里不跑。
+        if (!SHOTS_NAME.startsWith("lots")) {
+            ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        }
     }
 
     private void tick(Minecraft client) {
@@ -59,6 +82,7 @@ public final class OriginScreenClientTest implements ClientModInitializer {
                 case PICKED -> settle(client);
                 case SETTLING -> reopen(client);
                 case REOPENED -> awaitReopened(client);
+                case REROLLING -> reroll(client);
                 case FINISHING -> leave(client);
                 default -> throw new IllegalStateException(stage.name());
             }
@@ -71,7 +95,16 @@ public final class OriginScreenClientTest implements ClientModInitializer {
         // 进服后服务端等身体建好就发候选，界面自己弹出来；三张都在，等画面稳定再截。
         client.options.pauseOnLostFocus = false;
         client.options.cloudStatus().set(CloudStatus.OFF);
+        if (InventoryUiClient.runtime().uiVersion() != UiVersion.CLASSIC) {
+            // 玩家缺省用新版界面，弹出来的是签筒那一版：切到旧版，合上它，让服务端把候选再发一遍。
+            InventoryUiClient.runtime().uiVersion(UiVersion.CLASSIC);
+        }
         if (!(client.gui.screen() instanceof OriginScreen screen)) {
+            if (client.gui.screen() instanceof OriginLotsScreen && !reasked) {
+                reasked = true;
+                client.gui.setScreen(null);
+                client.player.connection.sendCommand("meridian body origin");
+            }
             return;
         }
         if (screen.offer().getCardsCount() != OFFERED || screen.offer().getChosen()) {
@@ -85,9 +118,61 @@ public final class OriginScreenClientTest implements ClientModInitializer {
             if (!client.gui.hud.isHidden()) {
                 throw new IllegalStateException("界面开着时抬头显示没有收起来，聊天提示会透出来");
             }
+            checkRerollBar(screen, REROLL ? REROLLS : 0);
+            shown = ids(screen.offer());
             Files.createDirectories(SHOTS);
-            capture(client, "1-offer.png", Stage.OFFERED);
+            capture(client, "1-offer.png", REROLL ? Stage.REROLLING : Stage.OFFERED);
         }
+    }
+
+    private void reroll(Minecraft client) throws Exception {
+        // 点「重新抽」：按钮马上按不动，连点第二下不再发；服务端换来另一批，界面换上新的，剩余次数少一。
+        if (!(client.gui.screen() instanceof OriginScreen screen)) {
+            throw new IllegalStateException("重新抽以后界面没了");
+        }
+        OriginOffer offer = screen.offer();
+        if (offer.getBatch() != batch) {
+            // 新的一批到了：是点过才来的，批次只加一（连点没有多算），张数不变，不是原样那三张。
+            Set<String> fresh = ids(offer);
+            if (!asked || offer.getBatch() != batch + 1 || offer.getCardsCount() != OFFERED || fresh.equals(shown)) {
+                throw new IllegalStateException("换来的一批不对：第 " + offer.getBatch() + " 批 " + fresh + "，上一批 " + shown);
+            }
+            batch = offer.getBatch();
+            shown = fresh;
+            asked = false;
+            stageTick = 0;
+        }
+        if (captured < batch) {
+            // 这一批还没截：等画面稳定，核对底栏，截一张。三次用完的那张截完就收场。
+            if (settled()) {
+                checkRerollBar(screen, REROLLS - batch);
+                captured = batch;
+                capture(client, (batch + 1) + (batch == REROLLS ? "-used-up.png" : "-rerolled.png"),
+                        batch == REROLLS ? Stage.FINISHING : Stage.REROLLING);
+            }
+        } else if (!asked) {
+            screen.reroll();
+            screen.reroll();
+            if (screen.rerollButton().orElseThrow().active) {
+                throw new IllegalStateException("点了「重新抽」以后按钮还按得动");
+            }
+            asked = true;
+        }
+    }
+
+    private static void checkRerollBar(OriginScreen screen, int left) {
+        // 还能抽几次，底栏就该是什么样：能换时有按得动的「重新抽」，不能换时没有这个按钮。
+        if (screen.offer().getRerollsLeft() != left) {
+            throw new IllegalStateException("剩余次数应是 " + left + "，候选里写的是 " + screen.offer().getRerollsLeft());
+        }
+        var button = screen.rerollButton();
+        if (button.isPresent() != left > 0 || button.isPresent() && !button.get().active) {
+            throw new IllegalStateException("还能抽 " + left + " 次时，底栏的「重新抽」不对：" + button);
+        }
+    }
+
+    private static Set<String> ids(OriginOffer offer) {
+        return offer.getCardsList().stream().map(OriginCard::getId).collect(Collectors.toSet());
     }
 
     private void pick(Minecraft client) {

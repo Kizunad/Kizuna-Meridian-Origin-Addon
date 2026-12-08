@@ -14,7 +14,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
-/** 出身记录：读写、只能选一次、只能选抽到的、一次性天赋记账。 */
+/** 出身记录：读写、只能选一次、只能选抽到的、一次性天赋记账、玩家重新抽的次数。 */
 public final class OriginRecordsTest {
     private static final List<String> OFFERED = List.of("t:farmer", "t:orphan", "t:apprentice");
     private static final long NOW = 123_456L;
@@ -125,5 +125,25 @@ public final class OriginRecordsTest {
     private static BodySnapshot stored(OriginRecord record) {
         // 绕过写入时的核对，直接把一份记录放到身体进度里。
         return BodySnapshot.newBuilder().putAddonProgress(OriginRecords.PROGRESS_KEY, Any.pack(record)).build();
+    }
+
+    @Test
+    public void rerollCountsOncePerBatchAndStopsAfterChoosing() {
+        // 玩家看到第 0 批时重新抽：换成新一批、记一次，原样读写得回来。
+        // 同一个批次号再来一次（连点）不换也不多记；选定以后不能再换；调试换轮把次数清零。
+        OriginRecord offered = OriginRecords.offered(OriginRecords.read(BodySnapshot.getDefaultInstance()), OFFERED);
+        List<String> second = List.of("t:convict", "t:farmer", "t:orphan");
+        OriginRecord rerolled = OriginRecords.rerolled(offered, 0, second).orElseThrow();
+        assertEquals(second, rerolled.getOfferedList());
+        assertEquals(1, rerolled.getRerolls());
+        assertEquals(rerolled, OriginRecords.read(stored(rerolled)));
+        assertEquals(Optional.empty(), OriginRecords.rerolled(rerolled, 0, OFFERED));
+        assertEquals(2, OriginRecords.rerolled(rerolled, 1, OFFERED).orElseThrow().getRerolls());
+        OriginRecord chosen = OriginRecords.chosen(rerolled, "t:convict", NOW).orElseThrow();
+        assertEquals(Optional.empty(), OriginRecords.rerolled(chosen, 1, OFFERED));
+        assertEquals(Optional.empty(), OriginRecords.chosen(rerolled, "t:apprentice", NOW));
+        assertEquals(0, OriginRecords.redrawn(rerolled).getRerolls());
+        assertThrows(IllegalArgumentException.class, () -> OriginRecords.read(stored(
+                rerolled.toBuilder().setRerolls(-1).build())));
     }
 }

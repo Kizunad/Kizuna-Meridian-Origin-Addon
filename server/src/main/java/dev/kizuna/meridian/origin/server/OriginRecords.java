@@ -70,8 +70,19 @@ public final class OriginRecords {
 
     public static OriginRecord redrawn(OriginRecord record) {
         // 调试用：清掉候选和选定，轮次加一，下次抽出另一组；已发过的一次性天赋不收回，也不重发。
-        return record.toBuilder().clearOffered().clearChosen().clearChosenAtMillis()
+        // 新的一轮从头算，玩家重新抽过的次数清零。
+        return record.toBuilder().clearOffered().clearChosen().clearChosenAtMillis().clearRerolls()
                 .setDrawRound(record.getDrawRound() + 1).build();
+    }
+
+    public static Optional<OriginRecord> rerolled(OriginRecord record, int batch, List<String> offered) {
+        // 玩家自己重新抽：还没选定、而且他看到的那一批就是记录里现在这一批，才换。
+        // 批次对不上说明是连点或迟到的旧包，为空，记录不变。
+        if (!record.getChosen().isEmpty() || record.getRerolls() != batch) {
+            return Optional.empty();
+        }
+        return Optional.of(record.toBuilder().clearOffered().addAllOffered(offered)
+                .setRerolls(record.getRerolls() + 1).build());
     }
 
     public static List<String> grantKeys(String origin, List<String> talentTypes) {
@@ -125,14 +136,14 @@ public final class OriginRecords {
     }
 
     private static void validate(OriginRecord record) {
-        // ID 都带命名空间，候选和已发记录不重复，轮次不为负。
+        // ID 都带命名空间，候选和已发记录不重复，轮次和重新抽的次数不为负。
         record.getOfferedList().forEach(OriginIds::require);
         if (!record.getChosen().isEmpty()) {
             OriginIds.require(record.getChosen());
         }
         if (new HashSet<>(record.getOfferedList()).size() != record.getOfferedCount()
                 || new HashSet<>(record.getGrantedList()).size() != record.getGrantedCount()
-                || record.getDrawRound() < 0 || record.getChosenAtMillis() < 0) {
+                || record.getDrawRound() < 0 || record.getRerolls() < 0 || record.getChosenAtMillis() < 0) {
             throw OriginErrors.invalid(OriginErrors.RECORD_CONTENT, record.toString());
         }
         for (String grant : record.getGrantedList()) {
