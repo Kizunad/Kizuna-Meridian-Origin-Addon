@@ -16,12 +16,13 @@ import io.wispforest.owo.ui.core.Surface;
 import io.wispforest.owo.ui.core.VerticalAlignment;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * 出身界面：几张并排的纸，每张上半是来历，下半照实列天赋和天生的麻烦。
+ * 出身界面：几张并排的纸，每张名字下面一行来历钩子，上半是来历，下半照实列天赋和天生的麻烦。
  * 没选时每张底下有「就是它」，点了以后底栏换成确认；选过以后只有一张，只能看。
  * 服务端说还能抽的时候，底栏多一个「重新抽」和剩余次数；不能换时底栏和原来一样。
  *
@@ -60,6 +61,8 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     private static final Color TITLE = Color.ofArgb(0xFFF2F2F2);
     private static final Color TEXT = Color.ofArgb(0xFFD0D0D4);
     private static final Color SECTION = Color.ofArgb(0xFF9A9AA2);
+    /** 来历钩子那一行用暖一点的浅色，和来历分开。 */
+    private static final Color HOOK = Color.ofArgb(0xFFE6D8B4);
     private final OriginOffer offer;
     private final OriginActions actions;
     /** 点了「重新抽」、新的候选还没回来；这期间按钮按不动，免得连点。 */
@@ -240,7 +243,18 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         int sections = sectionHeight(TALENTS, key + ".talent.", card.getTalentLines(), textWidth)
                 + sectionHeight(THREATS, key + ".threat.", card.getThreatLines(), textWidth);
         int button = sideBySide || offer.getChosen() ? 0 : rowGap + rowGap + BUTTON_HEIGHT;
-        return 2 * PADDING + Math.max(ICON_SIZE, name) + rowGap + sections + button;
+        int hook = hook(card).map(line -> rowGap + wrapped(line, textWidth)).orElse(0);
+        return 2 * PADDING + Math.max(ICON_SIZE, name) + hook + rowGap + sections + button;
+    }
+
+    private static Optional<Component> hook(OriginCard card) {
+        // 出身包在语言文件里写了 origin.命名空间.名字.hook 才有这一行；没写的出身不占行。
+        // 只是一句不点破的来历；这一生悬着的那桩事，要开局后由世界里的人或物透露。
+        String key = key(card) + ".hook";
+        if (!Language.getInstance().has(key)) {
+            return Optional.empty();
+        }
+        return Optional.of(Component.translatable(key));
     }
 
     /** 来历这一段怎么摆：折好行的字、露出来多高、要不要自己滚。 */
@@ -329,6 +343,7 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         heading.child(UIComponents.item(icon));
         heading.child(text(Component.translatable(key + ".name"), TITLE, textWidth - ICON_SIZE - GAP / 2));
         paper.child(heading);
+        hook(card).ifPresent(line -> paper.child(text(line, HOOK, textWidth)));
         paper.child(storyPart(story(card), textWidth));
         section(paper, TALENTS, key + ".talent.", card.getTalentLines(), textWidth);
         section(paper, THREATS, key + ".threat.", card.getThreatLines(), textWidth);
