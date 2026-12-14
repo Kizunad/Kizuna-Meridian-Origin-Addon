@@ -40,8 +40,15 @@ public final class OriginLotsClientTest implements ClientModInitializer {
     /** 一帧推多少毫秒：事后按每秒 30 帧拼。 */
     private static final int FRAME_MILLIS = 33;
     private static final int MAX_CLIP_FRAMES = 400;
+    /** 盖印至少要录到的帧数：整段 900 毫秒按 33 毫秒一帧约 27 帧，留两帧余量。只录到一两帧就是被别的界面顶掉了。 */
+    private static final int SEAL_FRAMES = OriginLotsScreen.TIMING.seal() / FRAME_MILLIS - 2;
+    /** 盖完印以后等排着的界面打开、合上回到游戏，最多等这么多刻。 */
+    private static final int SETTLE_TICKS = 100;
     private static final String SHOTS_NAME = System.getProperty("meridian.origin.shots", "wide");
     private static final boolean REAL_ONLY = SHOTS_NAME.startsWith("lots-real");
+    /** 最后定下的出身：两种池子里都有它，而且它授功法卷，定下以后要接着开卷轴屏（盖印不能被顶掉，卷轴也不能被吞）。 */
+    private static final String SETTLED = "meridian_humanoid:reborn";
+    private static final String SCROLL_SCREEN = "TechniqueScrollScreen";
     private static final Path SHOTS = Path.of("../origin-screens", SHOTS_NAME);
     private static final Path REPORT = Path.of("../clienttest-results.txt");
     private final List<Step> script = new ArrayList<>();
@@ -58,6 +65,8 @@ public final class OriginLotsClientTest implements ClientModInitializer {
     private int frameMark;
     private Set<String> before = Set.of();
     private String picked;
+    private int sealedAt;
+    private String opened = "";
     private final StringBuilder notes = new StringBuilder();
 
     /** 剧本里的一步：返回真表示这一步做完了，下一刻做下一步；返回假表示下一刻再来。 */
@@ -70,7 +79,7 @@ public final class OriginLotsClientTest implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         // 截图在客户端刻末尾发起主帧缓冲拷贝，此时其中是上一帧完整画面；所以推完一格要等界面重画过再截。
-        if (!SHOTS_NAME.startsWith("lots")) {
+        if (!SHOTS_NAME.startsWith("lots") || OriginSealFlowClientTest.runs(SHOTS_NAME)) {
             return;
         }
         script.add(this::awaitOffer);
@@ -97,11 +106,16 @@ public final class OriginLotsClientTest implements ClientModInitializer {
         script.add(still("3-drawn-again.png"));
         script.add(act(() -> require(screen.focus(newcomer()), "重新抽以后点新换来的那支签没提起来")));
         script.add(clip("6-look-again", () -> screen.paperOpen() && screen.stage().phase() == Phase.CONFIRMING, 4));
+        script.add(this::toSettled);
+        script.add(clip("6b-look-settled", () -> screen.paperOpen() && screen.stage().phase() == Phase.CONFIRMING,
+                4));
         script.add(this::ask);
         script.add(clip("7-ask", () -> true, 10));
         script.add(still("4-asked.png"));
         script.add(this::settle);
         script.add(clip("8-seal", () -> screen.stage().phase() == Phase.DONE, 0));
+        script.add(this::checkSealed);
+        script.add(this::dismissQueued);
         script.add(this::reopen);
         script.add(this::awaitReopened);
         script.add(clip("9-chosen", () -> screen.paperOpen(), 10));
@@ -277,8 +291,8 @@ public final class OriginLotsClientTest implements ClientModInitializer {
         require(offer.getCardsCount() == OFFERED && fresh.size() == OFFERED && !fresh.equals(before)
                 && offer.getRerollsLeft() == REROLLS - 1, "重新抽换来的一批不对：" + fresh + "，上一批 " + before
                 + "，还能抽 " + offer.getRerollsLeft());
-        if (REAL_ONLY) {
-            // 池子里正好四个：上一批没露面的那一个一定在新一批里，新一批只留下上一批的两个。
+        {
+            // 两种池子都正好四个：上一批没露面的那一个一定在新一批里，新一批只留下上一批的两个。
             long kept = fresh.stream().filter(before::contains).count();
             require(kept == OFFERED - 1, "四个出身时重新抽没把没露面的那个换上来：" + before + " -> " + fresh);
         }
@@ -296,6 +310,39 @@ public final class OriginLotsClientTest implements ClientModInitializer {
         throw new IllegalStateException("重新抽换来的一批里没有新的签：" + ids(offer));
     }
 
+    private boolean toSettled(Minecraft client) {
+        // 换到要定下的那支：这批里有就直接点它；没有就放回去、再抽一次（四个出身时一定换上来），再点它。
+        int index = index(screen.offer(), SETTLED);
+        Phase phase = screen.stage().phase();
+        if (index >= 0 && phase != Phase.IDLE && phase != Phase.CONFIRMING) {
+            // 新一批还在发：等签立好再点。
+            screen.step(FRAME_MILLIS);
+            return false;
+        }
+        if (index >= 0) {
+            if (screen.stage().focused() != index) {
+                require(screen.focus(index), "点「重生归来」那支签没提起来");
+            }
+            return true;
+        }
+        if (screen.stage().phase() == Phase.CONFIRMING) {
+            require(screen.unfocus(), "放回提着的签没成");
+        } else if (screen.stage().phase() == Phase.IDLE && screen.canReroll()) {
+            screen.reroll();
+        }
+        screen.step(FRAME_MILLIS);
+        return false;
+    }
+
+    private static int index(OriginOffer offer, String id) {
+        for (int index = 0; index < offer.getCardsCount(); index++) {
+            if (offer.getCards(index).getId().equals(id)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
     private boolean ask(Minecraft client) {
         // 就是它：先问一遍，问着的时候不能重新抽、不能换签。
         screen.ask();
@@ -309,6 +356,41 @@ public final class OriginLotsClientTest implements ClientModInitializer {
         screen.settle();
         require(screen.stage().phase() == Phase.SEALING, "定下以后没有开始盖印");
         return true;
+    }
+
+    private boolean checkSealed(Minecraft client) {
+        // 盖印要演完：录满一整段、签筒走到盖好那一步（之后它自己合上，所以不看眼下开着什么）。
+        require(clipFrames >= SEAL_FRAMES && screen.stage().phase() == Phase.DONE,
+                "盖印只录到 " + clipFrames + " 帧（至少 " + SEAL_FRAMES + "），录完时开着的是 "
+                        + name(client.gui.screen()));
+        sealedAt = ticks;
+        return true;
+    }
+
+    private boolean dismissQueued(Minecraft client) {
+        // 印盖完签筒自己合上；盖印时别的附属排着的界面（出身授卷的卷轴等）这时才开，像玩家一样按 Esc 合上它，
+        // 最后必须回到游戏画面、没有剩下的界面。
+        var open = client.gui.screen();
+        if (open == null) {
+            // 定下的出身授卷：卷轴屏必须开过（排在盖印后面放出来，没有被吞）。
+            require(SCROLL_SCREEN.equals(opened), "定下「重生归来」以后卷轴屏没开，开过的是 " + opened);
+            return true;
+        }
+        if (ticks - sealedAt > SETTLE_TICKS) {
+            throw new IllegalStateException("盖完印 " + SETTLE_TICKS + " 刻还开着 " + name(open));
+        }
+        if (open != screen && !(open instanceof OriginLotsScreen)) {
+            notes.append("盖印后接着开了 ").append(name(open)).append("；");
+            if (opened.isEmpty()) {
+                opened = name(open);
+            }
+            open.onClose();
+        }
+        return false;
+    }
+
+    private static String name(Object screen) {
+        return screen == null ? "（没有界面）" : screen.getClass().getSimpleName();
     }
 
     private boolean reopen(Minecraft client) {

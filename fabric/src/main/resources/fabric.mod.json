@@ -13,6 +13,7 @@
   "authors": ["Kizunad"],
   "license": "PolyForm-Noncommercial-1.0.0",
   "environment": "*",
+  "mixins": ["meridian-origin.mixins.json"],
   "entrypoints": {
     "main": ["dev.kizuna.meridian.origin.fabric.OriginFabric"],
     "client": ["dev.kizuna.meridian.origin.fabric.client.OriginClient"]

@@ -118,6 +118,12 @@ public final class OriginLotsScreen extends Screen {
     private long lastMillis = -1;
     private int frames;
     private boolean finished;
+    /** 界面自己的时钟（毫秒）：跟真实时间走时就是真实时间，测试按格推时是推过的总和；盖印排队的时限按它算。 */
+    private long clockMillis;
+    /** 盖印开始时界面时钟的读数；没盖印是 -1。 */
+    private long sealedAt = -1;
+    /** 已经在合上或换到排着的界面，不再拦。 */
+    private boolean leaving;
     /** 打开界面以前抬头显示是不是本来就收着；null 表示还没记。 */
     private Boolean hudWasHidden;
     private OriginLotsButton reroll;
@@ -177,6 +183,32 @@ public final class OriginLotsScreen extends Screen {
         }
         hudWasHidden = null;
         super.removed();
+    }
+
+    @Override
+    public void onClose() {
+        // 合上时盖印期间有排着的界面就换到队头，没有就回到游戏。
+        leaving = true;
+        Screen next = SealQueue.next();
+        if (next != null) {
+            minecraft.gui.setScreen(next);
+        } else {
+            super.onClose();
+        }
+    }
+
+    /** 正在盖印、还没合上：这时别的附属要开的界面由 {@link SealQueue} 排着。 */
+    boolean sealing() {
+        return !leaving && (stage.phase() == Phase.SEALING || stage.phase() == Phase.DONE);
+    }
+
+    /** 盖印开始以后过了多少毫秒（按界面时钟）；没盖印是 -1。 */
+    long sealElapsed() {
+        return sealedAt < 0 ? -1 : now() - sealedAt;
+    }
+
+    private long now() {
+        return manual ? clockMillis : Util.getMillis();
     }
 
     @Override
@@ -264,6 +296,7 @@ public final class OriginLotsScreen extends Screen {
 
     void step(int millis) {
         // 过了 millis 毫秒：推过场，接上等着的新候选，让提签和摊纸跟上，听出该响的声音。
+        clockMillis += millis;
         stage.advance(millis);
         if (next != null && stage.phase() != Phase.CLEARING) {
             adopt(next);
@@ -320,6 +353,8 @@ public final class OriginLotsScreen extends Screen {
         }
         asked = false;
         scroll = 0;
+        sealedAt = now();
+        SealQueue.sealStarted();
         actions.choose().accept(offer.getCards(stage.focused()).getId());
         play(SoundEvents.BOOK_PUT, 0.9f);
         sync();

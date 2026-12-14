@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.kizuna.meridian.origin.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["SealQueueMixin"],
+  "injectors": {"defaultRequire": 1}
+}

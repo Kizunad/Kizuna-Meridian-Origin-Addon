@@ -21,6 +21,7 @@ public final class OriginClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         // 26.2 的收包回调已在客户端主线程上，界面直接打开；解不开的包丢弃。
+        SealQueue.register();
         ClientPlayNetworking.registerGlobalReceiver(OriginNetworking.OFFER.type(), (payload, context) -> {
             try {
                 OriginOffer offer = OriginOffer.parseFrom(payload.bytes());
