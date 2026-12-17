@@ -7,7 +7,8 @@
   "entrypoints": {
     "fabric-gametest": [
       "dev.kizuna.meridian.origin.fabric.OriginGameTest",
-      "dev.kizuna.meridian.origin.fabric.OriginRerollGameTest"
+      "dev.kizuna.meridian.origin.fabric.OriginRerollGameTest",
+      "dev.kizuna.meridian.origin.fabric.OriginInspectGameTest"
     ],
     "meridian_origin": [
       "dev.kizuna.meridian.origin.fabric.OriginTestTypes"
