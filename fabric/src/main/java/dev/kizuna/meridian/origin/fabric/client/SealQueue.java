@@ -37,7 +37,8 @@ public final class SealQueue {
         long elapsed = sealing ? ((OriginLotsScreen) current).sealElapsed() : elapsed();
         if (!SealQueueRules.holds(sealing, elapsed, incoming == null,
                 incoming != null && SealQueueRules.vanilla(incoming.getClass().getName()),
-                incoming instanceof OriginLotsScreen)) {
+                incoming instanceof OriginLotsScreen other && sealing
+                        && other.wording() == ((OriginLotsScreen) current).wording())) {
             return false;
         }
         QUEUE.addLast(incoming);

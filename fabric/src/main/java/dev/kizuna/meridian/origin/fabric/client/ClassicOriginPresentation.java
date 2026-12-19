@@ -10,7 +10,7 @@ final class ClassicOriginPresentation implements OriginPresentation {
     private ClassicOriginPresentation() { }
 
     @Override
-    public void show(Minecraft client, OriginOffer offer, OriginActions actions) {
-        client.gui.setScreen(new OriginScreen(offer, actions));
+    public void show(Minecraft client, OriginOffer offer, OriginActions actions, LotsWording wording) {
+        client.gui.setScreen(new OriginScreen(offer, actions, wording));
     }
 }

@@ -12,7 +12,7 @@ interface OriginPresentation {
     /**
      * 把服务端发来的候选摆出来。界面已经开着时又收到一份（重新抽、指令重开），怎么接由这一版自己定。
      */
-    void show(Minecraft client, OriginOffer offer, OriginActions actions);
+    void show(Minecraft client, OriginOffer offer, OriginActions actions, LotsWording wording);
 
     /** 这一版界面用哪个实现。 */
     static OriginPresentation of(UiVersion version) {

@@ -5,7 +5,7 @@ package dev.kizuna.meridian.origin.fabric.client;
  *
  * <ul>
  *   <li>只在签筒正在盖印、盖印开始不到 {@link #HOLD_MILLIS} 毫秒时拦；签筒不在盖印时一概不拦，setScreen 照原样走。</li>
- *   <li>只拦别的附属的界面：原版界面（死亡、暂停、断线、标题等）、合上（null）、另一块签筒都不拦。</li>
+ *   <li>只拦别的附属的界面：原版界面（死亡、暂停、断线、标题等）、合上（null）、同一种抽签的另一块签筒都不拦。</li>
  *   <li>拦下的按先后排队，一个不丢，逐个放出（前一个合上再开后一个）；最晚盖印开始后 {@link #HOLD_MILLIS} 毫秒开始放。</li>
  * </ul>
  */

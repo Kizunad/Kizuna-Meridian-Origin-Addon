@@ -1,7 +1,6 @@
 package dev.kizuna.meridian.origin.fabric.client;
 
 import com.google.protobuf.InvalidProtocolBufferException;
-import dev.kizuna.inventoryui.client.InventoryUiClient;
 import dev.kizuna.meridian.origin.fabric.OriginNetworking;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginChoice;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginOffer;
@@ -10,7 +9,6 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.Minecraft;
 
 /** 出身的客户端入口：收到候选就按玩家用的界面版本打开出身界面，玩家选定或要重新抽时发回服务端；换出来的新候选同样走收包这条路。 */
 public final class OriginClient implements ClientModInitializer {
@@ -27,8 +25,7 @@ public final class OriginClient implements ClientModInitializer {
                 OriginOffer offer = OriginOffer.parseFrom(payload.bytes());
                 if (offer.getCardsCount() > 0) {
                     // 玩家眼下用的是新版还是旧版界面，就摆哪一版的出身界面。
-                    OriginPresentation.of(InventoryUiClient.runtime().uiVersion())
-                            .show(Minecraft.getInstance(), offer, ACTIONS);
+                    OriginLots.open(offer, ACTIONS, OriginWording.INSTANCE);
                     if (!offer.getChosen()) {
                         // 只记录选择页确实打开，不把候选内容写进日志。
                         LOGGER.log(Level.INFO, SELECTION_OPENED);

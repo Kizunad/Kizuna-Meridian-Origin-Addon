@@ -13,10 +13,8 @@ import java.util.Optional;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
@@ -90,9 +88,8 @@ public final class OriginLotsScreen extends Screen {
     private static final int PAPER_TONE = 0xFFF7DAA9;
     private static final int PAPER_CLEAR = 0x00F7DAA9;
     private static final int FADE = 8;
-    private static final String TALENTS = "screen.meridian_origin.talents";
-    private static final String THREATS = "screen.meridian_origin.threats";
     private final OriginActions actions;
+    private final LotsWording wording;
     private final Map<Identifier, Boolean> portraits = new HashMap<>();
     private OriginOffer offer;
     /** 收签途中就到了的新候选，等旧签收完再摆。 */
@@ -143,10 +140,10 @@ public final class OriginLotsScreen extends Screen {
     /** 签上的名字：汉字一个个往下摞，别的文字整行转过来写；写不下就缩小，再写不下截掉。 */
     private record SlipName(List<String> glyphs, boolean stacked, int scale) { }
 
-    public OriginLotsScreen(OriginOffer offer, OriginActions actions) {
-        super(Component.translatable(offer.getChosen() ? "screen.meridian_origin.title.chosen"
-                : "screen.meridian_origin.title"));
+    public OriginLotsScreen(OriginOffer offer, OriginActions actions, LotsWording wording) {
+        super(wording.text(offer.getChosen() ? "title.chosen" : "title"));
         this.actions = actions;
+        this.wording = wording;
         adopt(offer);
         stage = new OriginStage(TIMING, offer.getCardsCount());
     }
@@ -161,16 +158,16 @@ public final class OriginLotsScreen extends Screen {
             }
         }
         arrange();
-        reroll = add(Look.WOOD, "screen.meridian_origin.reroll", OriginLotsLayout.BUTTON_WIDTH,
+        reroll = add(Look.WOOD, "reroll", OriginLotsLayout.BUTTON_WIDTH,
                 OriginLotsLayout.BUTTON_HEIGHT, this::reroll);
-        later = add(Look.PLAIN, "screen.meridian_origin.later", OriginLotsLayout.BUTTON_WIDTH,
+        later = add(Look.PLAIN, "later", OriginLotsLayout.BUTTON_WIDTH,
                 OriginLotsLayout.BUTTON_HEIGHT, this::onClose);
-        close = add(Look.PLAIN, "screen.meridian_origin.close", OriginLotsLayout.BUTTON_WIDTH,
+        close = add(Look.PLAIN, "close", OriginLotsLayout.BUTTON_WIDTH,
                 OriginLotsLayout.BUTTON_HEIGHT, this::onClose);
-        choose = add(Look.SEAL, "screen.meridian_origin.choose", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT, this::ask);
-        yes = add(Look.SEAL, "screen.meridian_origin.confirm.yes", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT,
+        choose = add(Look.SEAL, "choose", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT, this::ask);
+        yes = add(Look.SEAL, "confirm.yes", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT,
                 this::settle);
-        no = add(Look.PLAIN, "screen.meridian_origin.confirm.no", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT,
+        no = add(Look.PLAIN, "confirm.no", PAPER_BUTTON_WIDTH, PAPER_BUTTON_HEIGHT,
                 this::reconsider);
         sync();
     }
@@ -263,9 +260,13 @@ public final class OriginLotsScreen extends Screen {
         return reroll.visible && reroll.active;
     }
 
-    boolean accepts(OriginOffer incoming) {
-        // 开着的这块界面能不能直接接下新来的候选（重新抽换来的）；只读的、已经在盖印的要另开一块。
-        return !offer.getChosen() && !incoming.getChosen() && stage.phase() != Phase.SEALING
+    LotsWording wording() {
+        return wording;
+    }
+
+    boolean accepts(OriginOffer incoming, LotsWording kind) {
+        // 开着的这块界面能不能直接接下新来的候选（重新抽换来的）；别的抽签的、只读的、已经在盖印的要另开一块。
+        return kind == wording && !offer.getChosen() && !incoming.getChosen() && stage.phase() != Phase.SEALING
                 && stage.phase() != Phase.DONE;
     }
 
@@ -426,7 +427,7 @@ public final class OriginLotsScreen extends Screen {
             paper(graphics);
         } else if (stage.phase() == Phase.IDLE && !offer.getChosen()) {
             Rect area = layout.paper();
-            graphics.centeredText(font, Component.translatable("screen.meridian_origin.lots.hint"),
+            graphics.centeredText(font, wording.text("lots.hint"),
                     area.x() + area.width() / 2, area.y() + area.height() / 2 - font.lineHeight, PALE);
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta);
@@ -462,7 +463,7 @@ public final class OriginLotsScreen extends Screen {
         // 按眼下的窗口和支数重算位置；签文和签上的名字跟着重排。
         layout = OriginLotsLayout.of(width, height, offer.getCardsCount());
         sheet = null;
-        names = offer.getCardsList().stream().map(card -> slipName(name(card).getString())).toList();
+        names = offer.getCardsList().stream().map(card -> slipName(wording.name(card).getString())).toList();
         if (asked) {
             question = question(offer.getCards(stage.focused()));
         }
@@ -470,7 +471,7 @@ public final class OriginLotsScreen extends Screen {
     }
 
     private OriginLotsButton add(Look look, String key, int buttonWidth, int buttonHeight, Runnable action) {
-        return addRenderableWidget(new OriginLotsButton(look, Component.translatable(key), buttonWidth, buttonHeight,
+        return addRenderableWidget(new OriginLotsButton(look, wording.text(key), buttonWidth, buttonHeight,
                 action));
     }
 
@@ -539,8 +540,7 @@ public final class OriginLotsScreen extends Screen {
 
     private void title(GuiGraphicsExtractor graphics) {
         // 标题居中，两边各一道短线。
-        Component title = Component.translatable(offer.getChosen() ? "screen.meridian_origin.title.chosen"
-                : "screen.meridian_origin.title");
+        Component title = wording.text(offer.getChosen() ? "title.chosen" : "title");
         int half = font.width(title) / 2;
         int center = width / 2;
         graphics.centeredText(font, title, center, TITLE_Y, GOLD);
@@ -560,12 +560,12 @@ public final class OriginLotsScreen extends Screen {
         int textY = layout.closeButton().y() + (OriginLotsLayout.BUTTON_HEIGHT - font.lineHeight) / 2 + 1;
         int leftEnd = OriginLotsLayout.MARGIN;
         if (offer.getRerollsLeft() > 0) {
-            Component left = Component.translatable("screen.meridian_origin.reroll.left", offer.getRerollsLeft());
+            Component left = wording.text("reroll.left", offer.getRerollsLeft());
             int x = layout.rerollButton().right() + 6;
             graphics.text(font, left, x, textY, PALE, true /* shadow */);
             leftEnd = x + font.width(left);
         }
-        Component reminder = Component.translatable("screen.meridian_origin.final");
+        Component reminder = wording.text("final");
         int x = layout.closeButton().x() - 6 - font.width(reminder);
         if (!asked && x >= leftEnd + 8) {
             graphics.text(font, reminder, x, textY, PALE, true /* shadow */);
@@ -756,12 +756,11 @@ public final class OriginLotsScreen extends Screen {
 
     private Sheet compose(OriginCard card) {
         // 上半：左边画像，右边名字、一句来历、来历；下半：左栏天赋、右栏天生的麻烦。右边留一道给滚动条。
-        String key = key(card);
         int usable = layout.inner().width() - SCROLLBAR_ROOM;
         int textX = ART + ART_GAP;
         int textWidth = usable - textX;
         List<Line> lines = new ArrayList<>();
-        String name = name(card).getString();
+        String name = wording.name(card).getString();
         int y;
         if (font.width(name) * NAME_SCALE <= textWidth) {
             lines.add(new Line(textX, 1, name, NAME, NAME_SCALE));
@@ -771,18 +770,16 @@ public final class OriginLotsScreen extends Screen {
         }
         int underlineY = y;
         y += UNDERLINE_GAP;
-        if (Language.getInstance().has(key + ".hook")) {
-            y = paragraph(lines, I18n.get(key + ".hook"), textX, y, textWidth, HOOK) + HOOK_GAP;
+        Optional<Component> hook = wording.hook(card);
+        if (hook.isPresent()) {
+            y = paragraph(lines, hook.get().getString(), textX, y, textWidth, HOOK) + HOOK_GAP;
         }
-        y = paragraph(lines, Component.translatable(key + ".story").getString(), textX, y, textWidth, INK);
+        y = paragraph(lines, wording.story(card).getString(), textX, y, textWidth, INK);
         int top = Math.max(ART, y) + SECTION_GAP;
         int column = (usable - COLUMN_GAP) / 2;
-        int talents = section(lines, 0, top, column, TALENTS, key + ".talent.", card.getTalentLines());
-        int threats = section(lines, column + COLUMN_GAP, top, column, THREATS, key + ".threat.",
-                card.getThreatLines());
-        Identifier id = Identifier.parse(card.getId());
-        Identifier art = Identifier.fromNamespaceAndPath(id.getNamespace(),
-                "textures/gui/origin/" + id.getPath() + ".png");
+        int talents = section(lines, 0, top, column, "talents", wording.talents(card));
+        int threats = section(lines, column + COLUMN_GAP, top, column, "threats", wording.threats(card));
+        Identifier art = wording.portrait(card);
         boolean drawn = portraits.computeIfAbsent(art,
                 texture -> minecraft.getResourceManager().getResource(texture).isPresent());
         ItemStack icon = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(card.getIcon())));
@@ -791,17 +788,17 @@ public final class OriginLotsScreen extends Screen {
                 drawn ? Optional.of(art) : Optional.empty(), icon);
     }
 
-    private int section(List<Line> lines, int x, int top, int columnWidth, String titleKey, String linePrefix,
-                        int count) {
+    private int section(List<Line> lines, int x, int top, int columnWidth, String title,
+                        List<Component> entries) {
         // 一栏：朱色小标题，下面每条一段；一条都没有时写「无」。返回这一栏的底。
-        lines.add(new Line(x, top, Component.translatable(titleKey).getString(), CINNABAR, 1));
+        lines.add(new Line(x, top, wording.text(title).getString(), CINNABAR, 1));
         int y = top + PITCH;
-        if (count == 0) {
-            return paragraph(lines, Component.translatable("screen.meridian_origin.none").getString(), x, y,
+        if (entries.isEmpty()) {
+            return paragraph(lines, wording.text("none").getString(), x, y,
                     columnWidth, INK);
         }
-        for (int line = 1; line <= count; line++) {
-            y = paragraph(lines, Component.translatable(linePrefix + line).getString(), x, y, columnWidth, INK);
+        for (Component entry : entries) {
+            y = paragraph(lines, entry.getString(), x, y, columnWidth, INK);
         }
         return y;
     }
@@ -818,8 +815,7 @@ public final class OriginLotsScreen extends Screen {
 
     private List<String> question(OriginCard card) {
         // 「定下某某？定了就不能改。」按纸的宽度折好行。
-        return OriginLines.paragraph(Component.translatable("screen.meridian_origin.confirm", name(card))
-                .getString(), layout.inner().width(), font::width);
+        return OriginLines.paragraph(wording.text("confirm", wording.name(card)).getString(), layout.inner().width(), font::width);
     }
 
     private boolean inlineQuestion() {
@@ -846,13 +842,4 @@ public final class OriginLotsScreen extends Screen {
         scroll = layout == null || shown < 0 ? 0 : Mth.clamp(scroll, 0, overflow());
     }
 
-    private static Component name(OriginCard card) {
-        return Component.translatable(key(card) + ".name");
-    }
-
-    private static String key(OriginCard card) {
-        // 出身的语言键前缀。
-        Identifier id = Identifier.parse(card.getId());
-        return "origin." + id.getNamespace() + "." + id.getPath();
-    }
 }

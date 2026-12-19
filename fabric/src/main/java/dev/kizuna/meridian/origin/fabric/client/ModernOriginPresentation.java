@@ -13,11 +13,11 @@ final class ModernOriginPresentation implements OriginPresentation {
     private ModernOriginPresentation() { }
 
     @Override
-    public void show(Minecraft client, OriginOffer offer, OriginActions actions) {
-        if (client.gui.screen() instanceof OriginLotsScreen open && open.accepts(offer)) {
+    public void show(Minecraft client, OriginOffer offer, OriginActions actions, LotsWording wording) {
+        if (client.gui.screen() instanceof OriginLotsScreen open && open.accepts(offer, wording)) {
             open.offered(offer);
         } else {
-            client.gui.setScreen(new OriginLotsScreen(offer, actions));
+            client.gui.setScreen(new OriginLotsScreen(offer, actions, wording));
         }
     }
 }

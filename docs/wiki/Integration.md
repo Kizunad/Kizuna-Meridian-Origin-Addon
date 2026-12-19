@@ -59,6 +59,15 @@ public final class MyOriginTypes implements OriginEntrypoint {
 - `Origins.READY` 事件：玩家每次进服、身体读到以后触发一次，带上他的出身（没选是空）。玩家刚进服的头几个 tick 身体还没读到，这之前查到的都是空；要给已经选过出身的老玩家接上常驻的东西，听这个事件，不用自己等。
 - 老玩家进服不触发 `CHOSEN`。
 
+## 用签筒界面抽别的东西
+
+客户端的 `OriginLots.open(offer, actions, wording)` 把同一套抽签界面借给别的附属，按玩家用的界面版本摆出签筒或纸卡：
+
+- `offer` 用 `OriginOffer`：每张候选的 `id` 是 `命名空间:路径`，`icon` 是物品 ID；不提供重新抽时 `rerolls_left` 留 0。
+- `actions` 是选定、重新抽两个回调；算不算数由你的服务端定，收到再发回来的候选后照样调一次 `open`。
+- `wording` 实现 `LotsWording`：固定文字的语言键前缀，以及每张候选的名字、正文、两栏条目和画像。一种抽签只用一个对象，界面靠它区分彼此。
+- 另一种抽签正在盖印时，你的界面会排在后面，印盖完再开。
+
 ## 威胁
 
 威胁类型只有 ID 和参数解析器，怎么兑现完全由登记它的附属管，进度也存在它自己的键下。

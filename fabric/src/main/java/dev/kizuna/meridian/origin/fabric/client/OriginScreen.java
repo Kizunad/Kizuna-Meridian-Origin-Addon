@@ -14,9 +14,9 @@ import io.wispforest.owo.ui.core.OwoUIAdapter;
 import io.wispforest.owo.ui.core.Sizing;
 import io.wispforest.owo.ui.core.Surface;
 import io.wispforest.owo.ui.core.VerticalAlignment;
+import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -56,8 +56,6 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     private static final int PAPER = 0xFF26262A;
     private static final int PAPER_EDGE = 0xFF4A4A52;
     private static final int PAPER_PICKED_EDGE = 0xFFD8D8DC;
-    private static final String TALENTS = "screen.meridian_origin.talents";
-    private static final String THREATS = "screen.meridian_origin.threats";
     private static final Color TITLE = Color.ofArgb(0xFFF2F2F2);
     private static final Color TEXT = Color.ofArgb(0xFFD0D0D4);
     private static final Color SECTION = Color.ofArgb(0xFF9A9AA2);
@@ -65,6 +63,7 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     private static final Color HOOK = Color.ofArgb(0xFFE6D8B4);
     private final OriginOffer offer;
     private final OriginActions actions;
+    private final LotsWording wording;
     /** 点了「重新抽」、新的候选还没回来；这期间按钮按不动，免得连点。 */
     private boolean rerolling;
     /** 点了「就是它」、还没确认的那一张。 */
@@ -77,9 +76,9 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     /** 打开界面以前抬头显示是不是本来就收着；null 表示还没记。 */
     private Boolean hudWasHidden;
 
-    public OriginScreen(OriginOffer offer, OriginActions actions) {
-        super(Component.translatable(offer.getChosen() ? "screen.meridian_origin.title.chosen"
-                : "screen.meridian_origin.title"));
+    public OriginScreen(OriginOffer offer, OriginActions actions, LotsWording wording) {
+        super(wording.text(offer.getChosen() ? "title.chosen" : "title"));
+        this.wording = wording;
         this.offer = offer;
         this.actions = actions;
     }
@@ -219,6 +218,11 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         var scroll = UIContainers.verticalScroll(Sizing.content(),
                 Sizing.fixed(Math.max(BUTTON_HEIGHT, Math.min(room, contentHeight()))), row);
         scroll.padding(Insets.right(SCROLLBAR_SPACE));
+        if (!cardsFit()) {
+            // 默认的滚动条闲着会淡掉，一张纸又常占满一屏：一直露着，才看得出下面还有。
+            scroll.scrollbar(io.wispforest.owo.ui.container.ScrollContainer.Scrollbar.vanillaFlat());
+            scroll.scrollbarThiccness(STORY_SCROLLBAR_THICKNESS);
+        }
         return scroll;
     }
 
@@ -236,25 +240,14 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
 
     private int fixedHeight(OriginCard card) {
         // 照 card() 里的排法，把来历以外各行的高度加起来；字的行数按纸的宽度折行算。
-        String key = key(card);
         int textWidth = cardWidth - 2 * PADDING;
         int rowGap = GAP / 2;
-        int name = wrapped(Component.translatable(key + ".name"), textWidth - ICON_SIZE - rowGap);
-        int sections = sectionHeight(TALENTS, key + ".talent.", card.getTalentLines(), textWidth)
-                + sectionHeight(THREATS, key + ".threat.", card.getThreatLines(), textWidth);
+        int name = wrapped(wording.name(card), textWidth - ICON_SIZE - rowGap);
+        int sections = sectionHeight("talents", wording.talents(card), textWidth)
+                + sectionHeight("threats", wording.threats(card), textWidth);
         int button = sideBySide || offer.getChosen() ? 0 : rowGap + rowGap + BUTTON_HEIGHT;
-        int hook = hook(card).map(line -> rowGap + wrapped(line, textWidth)).orElse(0);
+        int hook = wording.hook(card).map(line -> rowGap + wrapped(line, textWidth)).orElse(0);
         return 2 * PADDING + Math.max(ICON_SIZE, name) + hook + rowGap + sections + button;
-    }
-
-    private static Optional<Component> hook(OriginCard card) {
-        // 出身包在语言文件里写了 origin.命名空间.名字.hook 才有这一行；没写的出身不占行。
-        // 只是一句不点破的来历；这一生悬着的那桩事，要开局后由世界里的人或物透露。
-        String key = key(card) + ".hook";
-        if (!Language.getInstance().has(key)) {
-            return Optional.empty();
-        }
-        return Optional.of(Component.translatable(key));
     }
 
     /** 来历这一段怎么摆：折好行的字、露出来多高、要不要自己滚。 */
@@ -262,7 +255,7 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
 
     private Story story(OriginCard card) {
         // 上下排时整列本来就能滚，来历全露。并排时纸不能比窗口高：来历放不下就只露一段、自己滚，天赋和麻烦留在纸上。
-        Component content = Component.translatable(key(card) + ".story");
+        Component content = wording.story(card);
         int textWidth = cardWidth - 2 * PADDING;
         String full = lines(content, textWidth);
         // 露出来的高度取整行，不把一行字切一半。
@@ -275,21 +268,15 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         return new Story(lines(content, textWidth - STORY_SCROLLBAR_SPACE), limit, true /* scrolls */);
     }
 
-    private static String key(OriginCard card) {
-        // 出身的语言键前缀。
-        Identifier id = Identifier.parse(card.getId());
-        return "origin." + id.getNamespace() + "." + id.getPath();
-    }
-
-    private int sectionHeight(String titleKey, String linePrefix, int lines, int textWidth) {
+    private int sectionHeight(String title, List<Component> entries, int textWidth) {
         // 一段：上边距、小标题，下面每条一行（没有时是一行「无」），行与行之间各一个间隔。
         int rowGap = GAP / 2;
-        int height = rowGap + rowGap + wrapped(Component.translatable(titleKey), textWidth);
-        if (lines == 0) {
-            height += rowGap + wrapped(Component.translatable("screen.meridian_origin.none"), textWidth);
+        int height = rowGap + rowGap + wrapped(wording.text(title), textWidth);
+        if (entries.isEmpty()) {
+            height += rowGap + wrapped(wording.text("none"), textWidth);
         }
-        for (int line = 1; line <= lines; line++) {
-            height += rowGap + wrapped(Component.translatable(linePrefix + line), textWidth);
+        for (Component entry : entries) {
+            height += rowGap + wrapped(entry, textWidth);
         }
         return height;
     }
@@ -319,7 +306,7 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
     }
 
     private io.wispforest.owo.ui.component.ButtonComponent chooseButton(OriginCard card) {
-        var button = UIComponents.button(Component.translatable("screen.meridian_origin.choose"),
+        var button = UIComponents.button(wording.text("choose"),
                 ignored -> pick(card));
         button.horizontalSizing(Sizing.fixed(cardWidth));
         button.verticalSizing(Sizing.fixed(BUTTON_HEIGHT));
@@ -329,7 +316,6 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
 
     private FlowLayout card(OriginCard card) {
         // 一张纸：图标和名字、来历、天赋、天生的麻烦；上下排时「就是它」跟在纸的最后。
-        String key = key(card);
         boolean highlighted = picked.filter(card::equals).isPresent();
         int textWidth = cardWidth - 2 * PADDING;
         FlowLayout paper = UIContainers.verticalFlow(Sizing.fixed(cardWidth), Sizing.content());
@@ -341,12 +327,12 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         heading.verticalAlignment(VerticalAlignment.CENTER);
         var icon = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(card.getIcon())));
         heading.child(UIComponents.item(icon));
-        heading.child(text(Component.translatable(key + ".name"), TITLE, textWidth - ICON_SIZE - GAP / 2));
+        heading.child(text(wording.name(card), TITLE, textWidth - ICON_SIZE - GAP / 2));
         paper.child(heading);
-        hook(card).ifPresent(line -> paper.child(text(line, HOOK, textWidth)));
+        wording.hook(card).ifPresent(line -> paper.child(text(line, HOOK, textWidth)));
         paper.child(storyPart(story(card), textWidth));
-        section(paper, TALENTS, key + ".talent.", card.getTalentLines(), textWidth);
-        section(paper, THREATS, key + ".threat.", card.getThreatLines(), textWidth);
+        section(paper, "talents", wording.talents(card), textWidth);
+        section(paper, "threats", wording.threats(card), textWidth);
         if (!sideBySide && !offer.getChosen()) {
             paper.child(chooseButton(card).margins(Insets.top(GAP / 2)));
         }
@@ -366,14 +352,14 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         return scroll;
     }
 
-    private void section(FlowLayout paper, String titleKey, String linePrefix, int lines, int textWidth) {
+    private void section(FlowLayout paper, String title, List<Component> entries, int textWidth) {
         // 一段界面文字：小标题，下面每条一行；一条都没有时写「无」。
-        paper.child(text(Component.translatable(titleKey), SECTION, textWidth).margins(Insets.top(GAP / 2)));
-        if (lines == 0) {
-            paper.child(text(Component.translatable("screen.meridian_origin.none"), TEXT, textWidth));
+        paper.child(text(wording.text(title), SECTION, textWidth).margins(Insets.top(GAP / 2)));
+        if (entries.isEmpty()) {
+            paper.child(text(wording.text("none"), TEXT, textWidth));
         }
-        for (int line = 1; line <= lines; line++) {
-            paper.child(text(Component.translatable(linePrefix + line), TEXT, textWidth));
+        for (Component entry : entries) {
+            paper.child(text(entry, TEXT, textWidth));
         }
     }
 
@@ -384,28 +370,28 @@ public final class OriginScreen extends BaseOwoScreen<FlowLayout> {
         bar.gap(GAP);
         bar.verticalAlignment(VerticalAlignment.CENTER);
         if (offer.getChosen()) {
-            bar.child(button("screen.meridian_origin.close", "close", this::onClose));
+            bar.child(button("close", "close", this::onClose));
         } else if (picked.isEmpty()) {
-            bar.child(UIComponents.label(Component.translatable("screen.meridian_origin.final")).color(TEXT));
+            bar.child(UIComponents.label(wording.text("final")).color(TEXT));
             if (offer.getRerollsLeft() > 0) {
-                var reroll = button("screen.meridian_origin.reroll", "reroll", this::reroll);
+                var reroll = button("reroll", "reroll", this::reroll);
                 reroll.active = !rerolling;
                 bar.child(reroll);
-                bar.child(UIComponents.label(Component.translatable("screen.meridian_origin.reroll.left",
+                bar.child(UIComponents.label(wording.text("reroll.left",
                         offer.getRerollsLeft())).color(TEXT).id("reroll-left"));
             }
-            bar.child(button("screen.meridian_origin.later", "later", this::onClose));
+            bar.child(button("later", "later", this::onClose));
         } else {
-            Component name = Component.translatable(key(picked.get()) + ".name");
-            bar.child(UIComponents.label(Component.translatable("screen.meridian_origin.confirm", name)).color(TITLE));
-            bar.child(button("screen.meridian_origin.confirm.yes", "confirm", this::settle));
-            bar.child(button("screen.meridian_origin.confirm.no", "cancel", this::reconsider));
+            Component name = wording.name(picked.get());
+            bar.child(UIComponents.label(wording.text("confirm", name)).color(TITLE));
+            bar.child(button("confirm.yes", "confirm", this::settle));
+            bar.child(button("confirm.no", "cancel", this::reconsider));
         }
         return bar;
     }
 
-    private static io.wispforest.owo.ui.component.ButtonComponent button(String key, String id, Runnable action) {
-        var button = UIComponents.button(Component.translatable(key), ignored -> action.run());
+    private io.wispforest.owo.ui.component.ButtonComponent button(String key, String id, Runnable action) {
+        var button = UIComponents.button(wording.text(key), ignored -> action.run());
         button.horizontalSizing(Sizing.fixed(BUTTON_WIDTH));
         button.verticalSizing(Sizing.fixed(BUTTON_HEIGHT));
         button.id(id);
