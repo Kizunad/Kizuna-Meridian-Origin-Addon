@@ -11,8 +11,9 @@ import net.minecraft.util.Util;
 /**
  * 签筒盖印时别的附属要弹的界面（出身授卷的功法卷轴等）先排在这里，印盖完再开，不把过场顶掉。规矩见 {@link SealQueueRules}。
  *
- * <p>放的路子：签筒印盖完（或玩家按 Esc）合上时换到队头；签筒卡住、被原版界面顶掉、玩家断线重进时由每刻的检查兜底——
- * 眼下没有界面就放，过了时限连别的界面也顶（死亡界面除外，等复活）。队里几个都放，前一个合上再开下一个。</p>
+ * <p>放的路子：签筒印盖完（或玩家按 Esc）合上时换到队头；签筒卡住、被原版界面顶掉时由每刻的检查兜底——
+ * 眼下没有界面就放，过了时限连别的界面也顶（死亡界面除外，等复活）。队里几个都放，前一个合上再开下一个。
+ * 退出世界时还排着的作废，不带进下一个世界。</p>
  */
 public final class SealQueue {
     private static final Deque<Screen> QUEUE = new ArrayDeque<>();
@@ -59,8 +60,19 @@ public final class SealQueue {
         return sealedAt < 0 ? -1 : Util.getMillis() - sealedAt;
     }
 
+    private static void clear() {
+        QUEUE.clear();
+        sealedAt = -1;
+        released = null;
+    }
+
     private static void tick(Minecraft client) {
-        if (QUEUE.isEmpty() || client.player == null || client.level == null) {
+        if (client.level == null) {
+            // 在每刻里看有没有世界，不挂断线回调：回调可能在网络线程上来，转回客户端线程的活会被原版断线时一并丢掉。
+            clear();
+            return;
+        }
+        if (QUEUE.isEmpty() || client.player == null) {
             return;
         }
         Screen open = client.gui.screen();
