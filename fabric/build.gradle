@@ -17,6 +17,7 @@ dependencies {
     minecraft libs.minecraft
     implementation libs.fabric.loader
     implementation libs.fabric.api
+    compileOnly('dev.kizuna.meridian.sounds:kizuna-meridian-sounds') { transitive = false }
 
     // 纯规则和协议随正式 JAR 嵌套；Framework 的身体协议经 server 库传递进来。
     implementation project(':server')

@@ -5,6 +5,7 @@ import dev.kizuna.meridian.origin.fabric.client.OriginLotsLayout.Rect;
 import dev.kizuna.meridian.origin.fabric.client.OriginStage.Phase;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginCard;
 import dev.kizuna.meridian.origin.protocol.pb.OriginMessages.OriginOffer;
+import dev.kizuna.meridian.sounds.MeridianSounds;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,7 +19,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
@@ -357,7 +357,7 @@ public final class OriginLotsScreen extends Screen {
         sealedAt = now();
         SealQueue.sealStarted();
         actions.choose().accept(offer.getCards(stage.focused()).getId());
-        play(SoundEvents.BOOK_PUT, 0.9f);
+        play(MeridianSounds.get("ui.lots.settle"), 0.9f);
         sync();
     }
 
@@ -509,7 +509,7 @@ public final class OriginLotsScreen extends Screen {
         sheet = null;
         unfold = 0;
         scroll = 0;
-        play(SoundEvents.BOOK_PAGE_TURN, 1f);
+        play(MeridianSounds.get("ui.page.turn"), 1f);
         sync();
         return true;
     }
@@ -519,9 +519,9 @@ public final class OriginLotsScreen extends Screen {
         for (int index = 0; index < seen.length; index++) {
             float now = stage.card(index);
             if (stage.phase() == Phase.DEALING && seen[index] <= 0 && now > 0) {
-                play(SoundEvents.BAMBOO_HIT, 1f + 0.08f * index);
+                play(MeridianSounds.get("ui.lots.draw"), 1f + 0.08f * index);
             } else if (stage.phase() == Phase.CLEARING && seen[index] >= 1 && now < 1) {
-                play(SoundEvents.BAMBOO_WOOD_HIT, 0.9f - 0.06f * index);
+                play(MeridianSounds.get("ui.lots.shake"), 0.9f - 0.06f * index);
             }
             seen[index] = now;
         }

@@ -24,6 +24,7 @@
     "fabricloader": ">=0.20.1",
     "fabric-api": "*",
     "meridian_framework": "*",
-    "owo": "*"
+    "owo": "*",
+    "meridian_sounds": "*"
   }
 }
